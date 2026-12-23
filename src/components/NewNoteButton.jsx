@@ -1,86 +1,41 @@
 import { motion } from 'framer-motion';
-import { Plus } from 'lucide-react';
+import { Plus, Sparkles } from 'lucide-react';
 
-export default function NewNoteButton({ onClick }) {
-  // Check if the screen is mobile size on render
-  const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-
+export default function NewNoteButton({ onClick, spawnPulse = 0 }) {
   return (
     <motion.button
+      key={spawnPulse}
       onClick={onClick}
-      initial={{ y: 20, opacity: 0 }}
-      animate={{ y: 0, opacity: 1 }}
-      transition={{ delay: 0.5, type: 'spring', stiffness: 300 }}
-      whileHover={{ y: -4, scale: 1.05 }}
-      whileTap={{ scale: 0.95 }}
-      className="fixed z-40 flex flex-col items-center gap-2"
+      initial={spawnPulse > 0 ? { scale: 0.92, y: 0, opacity: 1 } : { y: 18, opacity: 0 }}
+      animate={{ scale: 1, y: 0, opacity: 1 }}
+      transition={
+        spawnPulse > 0
+          ? { type: 'spring', stiffness: 460, damping: 20 }
+          : { delay: 0.35, type: 'spring', stiffness: 300, damping: 24 }
+      }
+      whileHover={{ y: -3, scale: 1.04 }}
+      whileTap={{ scale: 0.95, y: 0 }}
+      title="Create a new sticky note (N)"
+      className="fixed z-40 flex items-center gap-2 md:gap-2.5 px-4 py-3 md:px-5 md:py-3.5 rounded-full cursor-pointer select-none border-0 touch-manipulation right-4 bottom-[calc(88px+env(safe-area-inset-bottom))] md:right-8 md:bottom-8"
       style={{
-        // CRITICAL FIX: Desktop stays exactly at 32px. Only Mobile moves up to 140px.
-        bottom: isMobile ? 140 : 32,
-        right: isMobile ? 20 : 32,
-        cursor: 'pointer',
-        border: 'none',
-        background: 'transparent',
-        padding: 0,
+        background: 'linear-gradient(135deg, #F8DDA0 0%, #F4CB78 55%, #EBB655 100%)',
+        color: '#2B1D0E',
+        boxShadow: 'var(--color-fab-shadow)',
       }}
     >
-      {/* Stack of notes effect */}
-      <div className="relative note-stack" style={{ width: 72, height: 72 }}>
-        {/* Bottom note in stack */}
-        <div
-          className="absolute rounded inset-0"
-          style={{
-            background: '#f5c97a',
-            transform: 'rotate(8deg) translate(6px, 4px)',
-            boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
-            zIndex: 1,
-          }}
-        />
-        {/* Middle note */}
-        <div
-          className="absolute rounded inset-0"
-          style={{
-            background: '#fde68a',
-            transform: 'rotate(-4deg) translate(-2px, 2px)',
-            boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-            zIndex: 2,
-          }}
-        />
-        {/* Top note with plus icon */}
-        <motion.div
-          className="absolute rounded inset-0 flex items-center justify-center"
-          style={{
-            background: 'linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)',
-            boxShadow: '0 6px 20px rgba(245,158,11,0.4), 0 2px 6px rgba(0,0,0,0.15)',
-            border: '2px solid rgba(245,158,11,0.4)',
-            zIndex: 3,
-          }}
-          whileHover={{
-            background: ['linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)', 'linear-gradient(135deg, #fde68a 0%, #fbbf24 100%)'],
-          }}
-        >
-          <div className="flex flex-col items-center gap-0.5">
-            <Plus size={22} color="#b45309" strokeWidth={2.5} />
-            <span style={{ fontSize: 10, color: '#b45309', fontWeight: 700, letterSpacing: 0.5 }}>NOTE</span>
-          </div>
-        </motion.div>
-      </div>
-
-      {/* Label */}
-      <motion.span
-        className="font-handwriting font-bold text-sm px-3 py-1 rounded-full"
-        style={{
-          background: 'rgba(255,255,255,0.8)',
-          color: '#b45309',
-          border: '1.5px solid rgba(245,158,11,0.35)',
-          backdropFilter: 'blur(8px)',
-          boxShadow: '0 2px 8px rgba(245,158,11,0.2)',
-          whiteSpace: 'nowrap',
-        }}
-        whileHover={{ background: 'rgba(255,255,255,0.95)' }}
+      <span
+        className="flex items-center justify-center w-6 h-6 rounded-full"
+        style={{ background: 'rgba(43, 29, 14, 0.12)' }}
       >
-        New Note ✨
-      </motion.span>
+        <Plus size={16} strokeWidth={2.8} color="#2B1D0E" />
+      </span>
+      <span
+        className="font-['Nunito'] font-extrabold text-[14px] md:text-[15px] tracking-tight whitespace-nowrap"
+        style={{ color: '#2B1D0E' }}
+      >
+        New Note
+      </span>
+      <Sparkles size={14} strokeWidth={2.2} color="#6E4A16" className="opacity-85 hidden md:inline" />
     </motion.button>
   );
 }

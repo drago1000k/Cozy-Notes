@@ -1,65 +1,145 @@
 @import "tailwindcss";
 
 @layer base {
+  /* Theme 1: Warm Amber / Afternoon */
   :root, .theme-clear {
-    --color-bg: #fbe6d4;
-    --color-wall: #f0cca8;
-    --color-wood: #c97f4e;
-    --color-wood-dark: #a65e33;
-    --color-whiteboard: #fff9f0;
-    --color-whiteboard-border: #e0be9c;
-    --color-text: #5a311b;
-    --color-muted: #a36f52;
-    --color-accent: #e06d41;
-    --color-stripe: rgba(200, 110, 50, 0.08);
-    --color-stripe-light: rgba(200, 110, 50, 0.05);
+    --color-bg: #CFA276;
+    --color-wall: #E6C39A;
+    --color-wall-gradient: linear-gradient(180deg, #E6C39A 0%, #CFA276 100%);
+    --color-wood: #7D5333;
+    --color-wood-top: linear-gradient(180deg, #986B46 0%, #7D5333 48%, #634024 100%);
+    --color-wood-front: linear-gradient(180deg, #6E472B 0%, #583821 55%, #442A17 100%);
+    --color-wood-dark: #4A2E1B;
+    --color-drawer-bg: linear-gradient(180deg, #4A2E1B 0%, #5E3C24 100%);
+    --color-board-frame: #7D5333;
+    --color-whiteboard: #FBF4E7;
+    --color-board-header: rgba(242, 228, 206, 0.94);
+    --color-whiteboard-border: #C89D70;
+    --color-text: #4A2E1B;
+    --color-muted: rgba(74, 46, 27, 0.72);
+    --color-accent: #F4CB78;
+    --color-nav-bg: rgba(253, 243, 231, 0.80);
+    --color-nav-border: rgba(200, 157, 112, 0.35);
+    --color-nav-text: #4A2E1B;
+    --color-nav-muted: rgba(74, 46, 27, 0.72);
+    --color-pill-bg: rgba(125, 83, 51, 0.10);
+    --color-pill-border: rgba(125, 83, 51, 0.22);
+    --color-menu-bg: rgba(253, 243, 231, 0.96);
+    --color-menu-hover: rgba(125, 83, 51, 0.12);
+    --color-mood-active-bg: rgba(125, 83, 51, 0.16);
+    --color-mood-active-ring: rgba(125, 83, 51, 0.65);
+    --color-danger-text: #B91C1C;
+    --color-stripe: rgba(125, 83, 51, 0.06);
+    --color-stripe-light: rgba(255, 255, 255, 0.04);
+    --color-wall-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='40'%3E%3Cline x1='0' y1='39.5' x2='80' y2='39.5' stroke='rgba(125,83,51,0.08)' stroke-width='1'/%3E%3Cline x1='79.5' y1='0' x2='79.5' y2='40' stroke='rgba(255,255,255,0.05)' stroke-width='1'/%3E%3C/svg%3E");
+    --color-fab-shadow: 0 8px 20px -4px rgba(58, 36, 18, 0.30), 0 2px 6px rgba(58, 36, 18, 0.16);
   }
 
+  /* Theme 4: Overcast / Misty Day */
   .theme-cloudy {
-    --color-bg: #e2e8f0;
-    --color-wall: #cbd5e1;
-    --color-wood: #94a3b8;
-    --color-wood-dark: #64748b;
-    --color-whiteboard: #f8fafc;
-    --color-whiteboard-border: #94a3b8;
+    --color-bg: #BCC9D4;
+    --color-wall: #D7E0E8;
+    --color-wall-gradient: linear-gradient(180deg, #D7E0E8 0%, #BCC9D4 100%);
+    --color-wood: #6C5E54;
+    --color-wood-top: linear-gradient(180deg, #86776B 0%, #6C5E54 48%, #544940 100%);
+    --color-wood-front: linear-gradient(180deg, #554A42 0%, #443B35 55%, #342D28 100%);
+    --color-wood-dark: #3B322C;
+    --color-drawer-bg: linear-gradient(180deg, #3A322C 0%, #4B413A 100%);
+    --color-board-frame: #6C5E54;
+    --color-whiteboard: #F6F4EF;
+    --color-board-header: rgba(232, 236, 240, 0.94);
+    --color-whiteboard-border: #94A3B8;
     --color-text: #334155;
-    --color-muted: #64748b;
-    --color-accent: #cbd5e1;
-    --color-stripe: rgba(0, 0, 0, 0.05);
-    --color-stripe-light: rgba(0, 0, 0, 0.03);
+    --color-muted: rgba(51, 65, 85, 0.72);
+    --color-accent: #F4CB78;
+    --color-nav-bg: rgba(238, 242, 246, 0.80);
+    --color-nav-border: rgba(148, 163, 184, 0.35);
+    --color-nav-text: #334155;
+    --color-nav-muted: rgba(51, 65, 85, 0.72);
+    --color-pill-bg: rgba(51, 65, 85, 0.10);
+    --color-pill-border: rgba(51, 65, 85, 0.18);
+    --color-menu-bg: rgba(241, 245, 249, 0.97);
+    --color-menu-hover: rgba(51, 65, 85, 0.10);
+    --color-mood-active-bg: rgba(51, 65, 85, 0.16);
+    --color-mood-active-ring: rgba(51, 65, 85, 0.58);
+    --color-danger-text: #B91C1C;
+    --color-stripe: rgba(51, 65, 85, 0.045);
+    --color-stripe-light: rgba(255, 255, 255, 0.04);
+    --color-wall-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='40'%3E%3Cline x1='0' y1='39.5' x2='80' y2='39.5' stroke='rgba(51,65,85,0.06)' stroke-width='1'/%3E%3Cline x1='79.5' y1='0' x2='79.5' y2='40' stroke='rgba(255,255,255,0.05)' stroke-width='1'/%3E%3C/svg%3E");
+    --color-fab-shadow: 0 8px 20px -4px rgba(30, 41, 59, 0.28), 0 2px 6px rgba(30, 41, 59, 0.14);
   }
 
+  /* Theme 2: Bright Daylight / Sky Blue */
   .theme-rainy {
-    --color-bg: #e0f2fe;
-    --color-wall: #bae6fd;
-    --color-wood: #38bdf8;
-    --color-wood-dark: #0284c7;
-    --color-whiteboard: #f0f9ff;
-    --color-whiteboard-border: #7dd3fc;
-    --color-text: #0c4a6e;
-    --color-muted: #0284c7;
-    --color-accent: #38bdf8;
-    --color-stripe: rgba(2, 132, 199, 0.08);
-    --color-stripe-light: rgba(2, 132, 199, 0.05);
+    --color-bg: #BFE3F7;
+    --color-wall: #D6EEFA;
+    --color-wall-gradient: linear-gradient(180deg, #D6EEFA 0%, #BFE3F7 100%);
+    --color-wood: #9B7350;
+    --color-wood-top: linear-gradient(180deg, #B58C68 0%, #9B7350 48%, #805C3D 100%);
+    --color-wood-front: linear-gradient(180deg, #8A6240 0%, #735034 55%, #5C3F28 100%);
+    --color-wood-dark: #543822;
+    --color-drawer-bg: linear-gradient(180deg, #5A3E27 0%, #704E32 100%);
+    --color-board-frame: #8A6240;
+    --color-whiteboard: #FFFDF7;
+    --color-board-header: rgba(238, 246, 252, 0.94);
+    --color-whiteboard-border: #93C5FD;
+    --color-text: #2B4257;
+    --color-muted: rgba(43, 66, 87, 0.72);
+    --color-accent: #F4CB78;
+    --color-nav-bg: rgba(255, 255, 255, 0.75);
+    --color-nav-border: rgba(147, 197, 253, 0.35);
+    --color-nav-text: #2B4257;
+    --color-nav-muted: rgba(43, 66, 87, 0.72);
+    --color-pill-bg: rgba(43, 66, 87, 0.10);
+    --color-pill-border: rgba(43, 66, 87, 0.18);
+    --color-menu-bg: rgba(248, 252, 255, 0.97);
+    --color-menu-hover: rgba(43, 66, 87, 0.10);
+    --color-mood-active-bg: rgba(43, 66, 87, 0.14);
+    --color-mood-active-ring: rgba(43, 66, 87, 0.55);
+    --color-danger-text: #B91C1C;
+    --color-stripe: rgba(43, 66, 87, 0.045);
+    --color-stripe-light: rgba(255, 255, 255, 0.08);
+    --color-wall-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='40'%3E%3Cline x1='0' y1='39.5' x2='80' y2='39.5' stroke='rgba(43,66,87,0.06)' stroke-width='1'/%3E%3Cline x1='79.5' y1='0' x2='79.5' y2='40' stroke='rgba(255,255,255,0.09)' stroke-width='1'/%3E%3C/svg%3E");
+    --color-fab-shadow: 0 8px 20px -4px rgba(25, 42, 60, 0.28), 0 2px 6px rgba(25, 42, 60, 0.14);
   }
 
+  /* Theme 3: Cozy Night (Deep Navy Starry Wall — Desk Lamp ON) */
   .theme-magical {
-    --color-bg: #1c1e26;
-    --color-wall: #262936;
-    --color-wood: #40475e;
-    --color-wood-dark: #2a2f40;
-    --color-whiteboard: #1a1d26;
-    --color-whiteboard-border: #4d5775;
-    --color-text: #d8dbe6;
-    --color-muted: #7c85a3;
-    --color-accent: #869ce0;
-    --color-stripe: rgba(0, 0, 0, 0.2);
-    --color-stripe-light: rgba(0, 0, 0, 0.1);
+    --color-bg: #1B1C2B;
+    --color-wall: #252637;
+    --color-wall-gradient: linear-gradient(180deg, #252637 0%, #1C1E2E 100%);
+    --color-wood: #6D4428;
+    --color-wood-top: linear-gradient(180deg, #91603D 0%, #71472A 45%, #55331C 100%);
+    --color-wood-front: linear-gradient(180deg, #4B2E1B 0%, #3C2415 55%, #2D1A0E 100%);
+    --color-wood-dark: #2A160B;
+    --color-drawer-bg: linear-gradient(180deg, #321D10 0%, #3F2515 100%);
+    --color-board-frame: #7A5439;
+    --color-whiteboard: #F8F1E5;
+    --color-board-header: rgba(239, 228, 210, 0.92);
+    --color-whiteboard-border: #7A5439;
+    --color-text: #F8F1E5;
+    --color-muted: rgba(248, 241, 229, 0.72);
+    --color-accent: #F4CB78;
+    --color-nav-bg: rgba(27, 28, 43, 0.80);
+    --color-nav-border: rgba(253, 230, 138, 0.12);
+    --color-nav-text: #F8F1E5;
+    --color-nav-muted: rgba(248, 241, 229, 0.72);
+    --color-pill-bg: rgba(255, 255, 255, 0.06);
+    --color-pill-border: rgba(253, 230, 138, 0.15);
+    --color-menu-bg: rgba(37, 38, 55, 0.96);
+    --color-menu-hover: rgba(255, 255, 255, 0.10);
+    --color-mood-active-bg: rgba(244, 203, 120, 0.24);
+    --color-mood-active-ring: rgba(244, 203, 120, 0.70);
+    --color-danger-text: #FDA4AF;
+    --color-stripe: rgba(12, 14, 24, 0.42);
+    --color-stripe-light: rgba(255, 255, 255, 0.012);
+    --color-wall-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='40'%3E%3Cline x1='0' y1='39.5' x2='80' y2='39.5' stroke='rgba(12,14,24,0.42)' stroke-width='1'/%3E%3Cline x1='79.5' y1='0' x2='79.5' y2='40' stroke='rgba(255,255,255,0.015)' stroke-width='1'/%3E%3C/svg%3E");
+    --color-fab-shadow: 0 8px 20px -4px rgba(10, 11, 20, 0.45), 0 2px 6px rgba(10, 11, 20, 0.25);
   }
 
   * {
     box-sizing: border-box;
-    transition: background-color 2s ease, border-color 2s ease, box-shadow 2s ease, color 2s ease;
+    transition: background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease;
   }
 
   /* Don't transition transform or opacity on everything */
@@ -91,24 +171,10 @@
   }
 }
 
-/* Wallpaper subtle stripes */
+/* Wallpaper subtle slats via SVG tile pattern over theme gradient */
 .wallpaper {
   background-color: var(--color-wall);
-  background-image: 
-    repeating-linear-gradient(
-      0deg,
-      transparent,
-      transparent 40px,
-      var(--color-stripe) 40px,
-      var(--color-stripe) 41px
-    ),
-    repeating-linear-gradient(
-      90deg,
-      transparent,
-      transparent 80px,
-      var(--color-stripe-light) 80px,
-      var(--color-stripe-light) 81px
-    );
+  background-image: var(--color-wall-pattern), var(--color-wall-gradient);
 }
 
 /* Whiteboard texture */
@@ -142,14 +208,45 @@
 /* Scrollbar styling */
 ::-webkit-scrollbar {
   width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--color-muted);
-  border-radius: 3px;
-  opacity: 0.5;
+  background: rgba(122, 84, 57, 0.28);
+  border-radius: 999px;
+}
+
+/* Subtle board viewport scrollbar: preserves native pan/scroll without harsh tracks */
+.board-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(122, 84, 57, 0.22) transparent;
+}
+.board-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.board-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.board-scroll::-webkit-scrollbar-thumb {
+  background: rgba(122, 84, 57, 0.16);
+  border-radius: 999px;
+}
+.board-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(122, 84, 57, 0.34);
+}
+.board-scroll::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* Animations */
@@ -194,6 +291,15 @@
 @keyframes waveArm {
   0%, 100% { transform: rotate(45deg); }
   50% { transform: rotate(100deg); }
+}
+
+@keyframes spark-pulse {
+  0%, 100% { transform: scale(1) rotate(0deg); opacity: 0.85; }
+  50% { transform: scale(1.14) rotate(-5deg); opacity: 1; }
+}
+
+.animate-spark {
+  animation: spark-pulse 2.2s ease-in-out infinite;
 }
 
 .animate-float {
@@ -272,7 +378,7 @@
 
 /* Lamp glow for night mode */
 .lamp-glow {
-  box-shadow: 0 0 60px 30px rgba(255, 200, 100, 0.15);
+  box-shadow: 0 0 55px 24px rgba(244, 203, 120, 0.28), 0 0 18px 6px rgba(254, 240, 138, 0.35);
 }
 
 /* ContentEditable Placeholder */

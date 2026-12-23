@@ -228,7 +228,7 @@ export default function LofiRadio() {
   );
 
   return (
-    <div className="relative" style={{ width: 44, height: 52 }} ref={radioRef}>
+    <div className="relative" style={{ width: 58, height: 68 }} ref={radioRef}>
       {currentTrack && (
         <audio
           ref={audioRef}
@@ -252,44 +252,79 @@ export default function LofiRadio() {
         whileHover={{ scale: 1.06 }}
         whileTap={{ scale: 0.95 }}
         title="Lofi Radio"
-        style={{ width: 44, height: 52, zIndex: 10 }}
+        style={{ width: 58, height: 68, zIndex: 10 }}
       >
+        {/* Silver antenna */}
         <motion.div
           className="absolute"
-          style={{ width: 2, height: 18, top: -14, left: 20, background: '#4a5568', borderRadius: 1, transformOrigin: 'bottom center' }}
+          style={{
+            width: 2.5, height: 28, top: 0, left: 10,
+            background: 'linear-gradient(90deg, #CBD5E1 0%, #64748B 100%)',
+            borderRadius: 2, transformOrigin: 'bottom center',
+          }}
           animate={isPlaying ? { rotate: [0, 3, -3, 0] } : { rotate: 0 }}
           transition={isPlaying ? { repeat: Infinity, duration: 2, ease: 'easeInOut' } : {}}
         />
-        <div className="absolute rounded-full" style={{ width: 5, height: 5, top: -17, left: 18.5, background: isPlaying ? '#f59e0b' : '#94a3b8' }} />
-        <div className="absolute rounded-lg" style={{
-          width: 44, height: 38, bottom: 0, left: 0,
-          background: 'linear-gradient(160deg, #8b6347 0%, #6d4a30 100%)',
-          border: '2px solid #5a3820',
-          boxShadow: '0 3px 8px rgba(0,0,0,0.3)',
+        {/* Silver antenna tip */}
+        <div
+          className="absolute rounded-full"
+          style={{
+            width: 6, height: 6, top: -2, left: 8.2,
+            background: isPlaying ? '#F4CB78' : 'radial-gradient(circle at 35% 35%, #F1F5F9 0%, #94A3B8 70%)',
+            boxShadow: isPlaying ? '0 0 8px rgba(244, 203, 120, 0.7)' : 'none',
+          }}
+        />
+        {/* Rounded vintage brown wood casing */}
+        <div className="absolute" style={{
+          width: 58, height: 42, bottom: 2, left: 0,
+          borderRadius: 11,
+          background: 'linear-gradient(160deg, #9C6942 0%, #734829 60%, #58351C 100%)',
+          border: '2px solid #442814',
+          boxShadow: 'inset 0 2px 4px rgba(255, 220, 175, 0.28), 0 4px 10px rgba(0,0,0,0.3)',
         }}>
+          {/* Dark circular speaker grille */}
           <div className="absolute rounded-full" style={{
-            width: 20, height: 20, top: 4, left: 4,
-            background: 'radial-gradient(circle, #3d2b1f 40%, #5a3820 100%)',
-            border: '1.5px solid #a0714f',
+            width: 26, height: 26, top: 6, left: 6,
+            background: 'radial-gradient(circle, #301D12 45%, #4A2E1C 100%)',
+            border: '2px solid #8A5B36',
+            boxShadow: 'inset 0 2px 4px rgba(0,0,0,0.45)',
           }}>
-            {[0, 1, 2].map(i => (
+            {[0, 1, 2, 3].map(i => (
               <div key={i} className="absolute" style={{
-                width: 12, height: 1, top: 5 + i * 4, left: 3,
-                background: '#a0714f', opacity: 0.5,
+                width: i === 0 || i === 3 ? 12 : 17,
+                height: 1.5,
+                top: 4.5 + i * 4.5,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                borderRadius: 1,
+                background: '#6B462B',
+                opacity: 0.72,
               }} />
             ))}
           </div>
-          <div className="absolute rounded-full" style={{ width: 8, height: 8, top: 5, right: 6, background: '#f59e0b', border: '1px solid #d97706' }} />
-          <div className="absolute rounded-full" style={{ width: 6, height: 6, top: 16, right: 7, background: '#94a3b8', border: '1px solid #64748b' }} />
+          {/* Yellow/orange tuning dials */}
+          <div className="absolute rounded-full" style={{
+            width: 11, height: 11, top: 7, right: 7,
+            background: 'radial-gradient(circle at 35% 35%, #FDE047 0%, #F59E0B 75%)',
+            border: '1.5px solid #92400E',
+            boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
+          }} />
+          <div className="absolute rounded-full" style={{
+            width: 8, height: 8, top: 21, right: 8.5,
+            background: 'radial-gradient(circle at 35% 35%, #FDBA74 0%, #EA580C 80%)',
+            border: '1.5px solid #7C2D12',
+          }} />
+          {/* Power indicator LED */}
           <motion.div
             className="absolute rounded-full"
-            style={{ width: 4, height: 4, bottom: 5, right: 7 }}
-            animate={{ background: isPlaying ? ['#22c55e', '#16a34a', '#22c55e'] : '#64748b' }}
+            style={{ width: 4, height: 4, bottom: 5, left: 36 }}
+            animate={{ background: isPlaying ? ['#22c55e', '#4ade80', '#22c55e'] : '#52341D' }}
             transition={isPlaying ? { repeat: Infinity, duration: 1.5 } : {}}
           />
         </div>
-        <div className="absolute rounded-b" style={{ width: 6, height: 4, bottom: -2, left: 6, background: '#3d2b1f' }} />
-        <div className="absolute rounded-b" style={{ width: 6, height: 4, bottom: -2, right: 6, background: '#3d2b1f' }} />
+        {/* Rounded feet */}
+        <div className="absolute rounded-b" style={{ width: 9, height: 4, bottom: 0, left: 7, background: '#3A2111' }} />
+        <div className="absolute rounded-b" style={{ width: 9, height: 4, bottom: 0, right: 7, background: '#3A2111' }} />
       </motion.div>
 
       {/* Portal */}

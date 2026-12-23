@@ -106,28 +106,64 @@ export default function BottleCompanion({ onSend }) {
     <div className="relative flex flex-col items-center">
       {/* Bottle Icon */}
       <motion.div
-        whileHover={{ scale: 1.1, rotate: 5 }}
-        whileTap={{ scale: 0.9 }}
+        whileHover={{ scale: 1.08, rotate: 4 }}
+        whileTap={{ scale: 0.92 }}
         onClick={() => {
           if (!isOpen) playGlassClink();
           setIsOpen(!isOpen);
         }}
         title="Send a message in a bottle..."
         style={{
-          width: 24,
-          height: 40,
+          width: 30,
+          height: 52,
           cursor: 'pointer',
           position: 'relative',
         }}
       >
         {/* Cork */}
-        <div style={{ position: 'absolute', top: 0, left: 8, width: 8, height: 6, background: '#c4956a', borderRadius: '2px 2px 0 0' }} />
+        <div style={{
+          position: 'absolute', top: 0, left: 10, width: 10, height: 7,
+          background: 'linear-gradient(180deg, #D2A679 0%, #9E6E43 100%)',
+          borderRadius: '3px 3px 1px 1px',
+          border: '1px solid #754E2A',
+        }} />
+        {/* Neck lip */}
+        <div style={{
+          position: 'absolute', top: 6, left: 8, width: 14, height: 4,
+          background: 'rgba(218, 240, 248, 0.72)',
+          borderRadius: 999,
+          border: '1px solid rgba(255,255,255,0.75)',
+        }} />
         {/* Neck */}
-        <div style={{ position: 'absolute', top: 6, left: 9, width: 6, height: 8, background: 'rgba(204,251,241,0.6)', borderLeft: '1px solid rgba(255,255,255,0.8)', borderRight: '1px solid rgba(255,255,255,0.4)' }} />
-        {/* Body */}
-        <div style={{ position: 'absolute', top: 14, left: 2, width: 20, height: 26, background: 'rgba(204,251,241,0.5)', borderRadius: '10px 10px 4px 4px', border: '1px solid rgba(255,255,255,0.6)', borderBottom: '2px solid rgba(255,255,255,0.8)' }} />
-        {/* Paper roll inside */}
-        <div style={{ position: 'absolute', top: 18, left: 8, width: 8, height: 16, background: '#fff9c4', borderRadius: 2, transform: 'rotate(5deg)' }} />
+        <div style={{
+          position: 'absolute', top: 9, left: 10, width: 10, height: 9,
+          background: 'rgba(205, 232, 244, 0.5)',
+          borderLeft: '1.5px solid rgba(255,255,255,0.75)',
+          borderRight: '1.5px solid rgba(255,255,255,0.45)',
+        }} />
+        {/* Rounded glass body (inset bottom shadow replaces asymmetric border-bottom) */}
+        <div style={{
+          position: 'absolute', top: 16, left: 2, width: 26, height: 35,
+          background: 'linear-gradient(140deg, rgba(225, 245, 255, 0.58) 0%, rgba(155, 198, 224, 0.42) 65%, rgba(120, 168, 198, 0.55) 100%)',
+          borderRadius: '13px 13px 6px 6px',
+          border: '1.5px solid rgba(255,255,255,0.68)',
+          boxShadow: 'inset 2px 2px 6px rgba(255,255,255,0.45), inset 0 -3px 0 rgba(220, 240, 250, 0.78)',
+        }} />
+        {/* Glass sheen highlight */}
+        <div style={{
+          position: 'absolute', top: 22, left: 6, width: 3.5, height: 18,
+          background: 'rgba(255,255,255,0.55)',
+          borderRadius: 999,
+          pointerEvents: 'none',
+        }} />
+        {/* Rolled parchment scroll inside */}
+        <div style={{
+          position: 'absolute', top: 24, left: 9, width: 12, height: 22,
+          background: 'linear-gradient(180deg, #FFF8DC 0%, #EAD4A2 100%)',
+          borderRadius: 3,
+          border: '1px solid rgba(180, 140, 80, 0.45)',
+          transform: 'rotate(7deg)',
+        }} />
       </motion.div>
 
       {/* CHỖ FIX LỖI: Wrap AnimatePresence bên trong tạo Portal */}

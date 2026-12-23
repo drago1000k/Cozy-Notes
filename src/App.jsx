@@ -15,7 +15,7 @@ import { getAiResponse } from './utils/aiResponse';
 import { bulkOrganizeNotes, categorizeSingleNote } from './utils/aiAssistant';
 import { useAuth } from './context/AuthContext';
 import { useFirestoreSync } from './hooks/useFirestoreSync';
-import { LogOut, Sparkles } from 'lucide-react';
+import { LogOut, Sparkles, MoreHorizontal, Trash2 } from 'lucide-react';
 
 function formatDate() {
   return new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -53,13 +53,25 @@ export default function App() {
 
   const [showModal, setShowModal] = useState(false);
   const [showArchiveModal, setShowArchiveModal] = useState(false);
+  const [showOverflowMenu, setShowOverflowMenu] = useState(false);
+  const [noteSpawnPulse, setNoteSpawnPulse] = useState(0);
   const [editingNote, setEditingNote] = useState(null);
   const [mascotState, setMascotState] = useState('idle');
   const [timerState, setTimerState] = useState('idle'); 
   const [timeLeft, setTimeLeft] = useState(25 * 60);
   const maxZIndexRef = useRef(20);
+  const overflowMenuRef = useRef(null);
   
   const [boardScale, setBoardScale] = useState(1);
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth < 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   // ── Feature 2: Auto-Organize toggle state ──────────────────────────────────
   const [isAutoOrganize, setIsAutoOrganize] = useState(false);
@@ -118,6 +130,18 @@ export default function App() {
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [showModal]);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (overflowMenuRef.current && !overflowMenuRef.current.contains(e.target)) {
+        setShowOverflowMenu(false);
+      }
+    };
+    if (showOverflowMenu) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showOverflowMenu]);
 
   useEffect(() => {
     if (mascotState === 'celebrating') return;
@@ -254,6 +278,7 @@ export default function App() {
       return [...prev, newNote];
     });
     playNewNoteSound();
+    setNoteSpawnPulse((p) => p + 1);
 
     // Side effect kept outside the state updater so StrictMode won't invoke Gemini twice
     if (isAutoOrganize) {
@@ -387,73 +412,111 @@ export default function App() {
 
       {!currentUser && !loading && <AuthScreen setMascotState={setMascotState} />}
 
-      {/* ── RESPONSIVE Top Navigation Bar ── */}
+      {/* ── RESPONSIVE Top Navigation Bar (Theme-Matched Frosted Surface) ── */}
       {currentUser && (
         <motion.nav
           initial={{ y: -60, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           transition={{ type: 'spring', stiffness: 200, damping: 25 }}
-          className="fixed top-0 left-0 right-0 z-40 flex items-center justify-between px-2 py-2 md:px-6 md:py-3 bg-white/95 backdrop-blur-md border-b border-[#e0be9c] shadow-sm"
+          className="fixed top-0 left-0 right-0 z-40 flex items-center justify-between px-3 py-2 md:px-6 md:py-2.5 backdrop-blur-md transition-colors duration-300"
+          style={{
+            background: 'var(--color-nav-bg)',
+            borderBottom: '1px solid var(--color-nav-border)',
+            color: 'var(--color-nav-text)',
+            boxShadow: currentMood === 'magical'
+              ? '0 4px 24px rgba(8, 9, 18, 0.35)'
+              : '0 4px 18px rgba(45, 35, 25, 0.08)',
+          }}
         >
-          <div className="flex items-center gap-1.5 md:gap-3">
-            <span className="text-xl md:text-2xl hidden md:inline">🪴</span>
+          {/* Official Cozy Notes logo, wordmark & 4 pastel dots */}
+          <div className="flex items-center gap-2 md:gap-2.5">
+            <img
+              src="/WebIcon.png"
+              alt="Cozy Notes logo"
+              className="h-8 w-8 object-contain rounded-lg shrink-0 select-none"
+              style={{ filter: currentMood === 'magical' ? 'drop-shadow(0 2px 6px rgba(0,0,0,0.4))' : 'drop-shadow(0 2px 4px rgba(0,0,0,0.14))' }}
+            />
             <div>
-              <h1 className="m-0 leading-none font-['Patrick_Hand'] font-bold text-[17px] md:text-2xl text-[#5a311b] truncate max-w-[90px] md:max-w-none">
+              <h1
+                className="m-0 leading-none font-['Patrick_Hand'] font-bold text-[18px] md:text-[23px] truncate max-w-[100px] md:max-w-none tracking-wide transition-colors duration-300"
+                style={{
+                  color: 'var(--color-nav-text)',
+                  textShadow: currentMood === 'magical' ? '0 2px 8px rgba(0,0,0,0.35)' : 'none',
+                }}
+              >
                 Cozy Notes
               </h1>
-              <div className="hidden md:flex gap-1 mt-1">
-                {moodState.history.slice(-5).map((m, i) => (
-                  <div key={i} className={`w-1.5 h-1.5 rounded-full ${m === 'clear' ? 'bg-amber-500' : m === 'rainy' ? 'bg-blue-500' : m === 'magical' ? 'bg-purple-500' : 'bg-gray-400'} ${i === 4 ? 'opacity-100' : 'opacity-40'}`} />
+              <div className="hidden md:flex gap-1.5 mt-1">
+                {moodState.history.slice(-4).map((m, i, arr) => (
+                  <div
+                    key={i}
+                    className={`w-1.5 h-1.5 rounded-full transition-opacity ${
+                      m === 'clear'
+                        ? 'bg-[#E5A93C]'
+                        : m === 'rainy'
+                        ? 'bg-sky-400'
+                        : m === 'magical'
+                        ? 'bg-pink-400'
+                        : 'bg-emerald-400'
+                    } ${i === arr.length - 1 ? 'opacity-100' : 'opacity-50'}`}
+                  />
                 ))}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 md:gap-3">
+          <div className="flex items-center gap-1.5 md:gap-2.5">
             <MoodSelector currentMood={currentMood} onSelectMood={handleSelectMood} />
 
-            {/* ── Feature 2: Auto-Organize Toggle ── */}
-            <div className="flex items-center gap-1.5 px-2 py-1 md:px-3 md:py-1.5 rounded-full bg-[#fbe6d4] border border-[#e0be9c]">
+            {/* ── Feature 2: Auto-Organize Toggle (desktop inline; mobile inside ... menu) ── */}
+            <div
+              className="hidden md:flex items-center gap-1.5 px-2.5 py-1 md:px-3 md:py-1.5 rounded-full transition-colors duration-300"
+              style={{
+                background: 'var(--color-pill-bg)',
+                border: '1px solid var(--color-pill-border)',
+              }}
+            >
               <Sparkles
                 size={14}
-                color={isAutoOrganize ? '#7c3aed' : '#a3826a'}
+                color={isAutoOrganize ? '#D99B26' : 'var(--color-nav-muted)'}
                 style={{ flexShrink: 0 }}
               />
-              <span className="hidden md:inline text-xs font-semibold text-[#5a311b] font-['Nunito'] whitespace-nowrap">
+              <span
+                className="hidden md:inline text-xs font-semibold font-['Nunito'] whitespace-nowrap transition-colors duration-300"
+                style={{ color: 'var(--color-nav-text)' }}
+              >
                 Auto-Organize
               </span>
-              {/* Toggle switch */}
               <button
                 id="auto-organize-toggle"
                 onClick={() => setIsAutoOrganize((v) => !v)}
                 disabled={isOrganizing}
                 title={isAutoOrganize ? 'Turn off Auto-Organize' : 'Turn on Auto-Organize (AI clusters notes semantically)'}
                 aria-pressed={isAutoOrganize}
-                className="relative inline-flex items-center rounded-full transition-colors duration-300 focus:outline-none"
+                className="relative inline-flex items-center rounded-full transition-all duration-300 focus:outline-none border-0"
                 style={{
                   width: 36,
                   height: 20,
                   background: isAutoOrganize
-                    ? 'linear-gradient(135deg, #7c3aed 0%, #a78bfa 100%)'
-                    : 'rgba(163,130,106,0.35)',
-                  border: `1.5px solid ${isAutoOrganize ? '#7c3aed80' : '#a3826a40'}`,
+                    ? 'linear-gradient(135deg, #F4CB78 0%, #E5A93C 100%)'
+                    : 'rgba(128, 128, 128, 0.28)',
                   cursor: isOrganizing ? 'wait' : 'pointer',
-                  boxShadow: isAutoOrganize ? '0 0 8px rgba(124,58,237,0.4)' : 'none',
-                  transition: 'all 0.3s',
+                  boxShadow: isAutoOrganize
+                    ? '0 0 12px rgba(244, 203, 120, 0.45), inset 0 1px 0 rgba(255,255,255,0.4)'
+                    : 'inset 0 1px 2px rgba(0,0,0,0.18)',
                 }}
               >
                 <motion.span
                   layout
                   transition={{ type: 'spring', stiffness: 500, damping: 30 }}
-                  className="absolute rounded-full bg-white shadow"
+                  className="absolute rounded-full bg-[#FFFDF8] shadow"
                   style={{
                     width: 14,
                     height: 14,
-                    left: isAutoOrganize ? 18 : 2,
-                    top: 2,
+                    left: isAutoOrganize ? 19 : 3,
+                    top: 3,
                   }}
                 />
-                {/* Spinner overlay while AI is organizing */}
                 {isOrganizing && (
                   <motion.span
                     className="absolute inset-0 flex items-center justify-center"
@@ -461,7 +524,7 @@ export default function App() {
                     transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}
                   >
                     <span
-                      className="rounded-full border-2 border-white/60 border-t-white"
+                      className="rounded-full border-2 border-[#2B1D0E]/40 border-t-[#2B1D0E]"
                       style={{ width: 10, height: 10, display: 'block' }}
                     />
                   </motion.span>
@@ -469,38 +532,133 @@ export default function App() {
               </button>
             </div>
 
-            {/* Note count - hides text on mobile */}
-            <div className="flex items-center gap-1 md:gap-2 px-2 py-1 md:px-3 md:py-1.5 rounded-full bg-[#fbe6d4] border border-[#e0be9c]">
-              <span className="text-sm">📋</span>
-              <span className="text-xs md:text-sm font-semibold text-[#5a311b] font-['Nunito']">
-                {activeNotes.length} <span className="hidden md:inline">note{activeNotes.length !== 1 ? 's' : ''}</span>
+            {/* Clean note count aligned with board header's X/Y done progress indicator (desktop) */}
+            <div
+              className="hidden md:flex items-center gap-1.5 px-2.5 py-1 md:px-3 md:py-1.5 rounded-full transition-colors duration-300"
+              style={{
+                background: 'var(--color-pill-bg)',
+                border: '1px solid var(--color-pill-border)',
+                color: 'var(--color-nav-text)',
+              }}
+            >
+              <span className="text-xs font-semibold font-['Nunito'] tabular-nums">
+                {doneCount}/{activeNotes.length} done
               </span>
             </div>
 
-            {/* Clear button - hides text on mobile */}
-            {activeNotes.length > 0 && (
-              <button onClick={handleClearAll} className="flex items-center gap-1 px-2 py-1 md:px-3 md:py-1.5 rounded-full bg-[#fbe6d4] border border-[#e0be9c] hover:bg-red-50 cursor-pointer transition-colors" title="Clear all notes">
-                <span className="text-sm">🗑️</span>
-                <span className="hidden md:inline text-sm font-bold text-red-500 font-['Nunito']">Clear</span>
+            {/* Secondary overflow menu (desktop: Clear; mobile: Auto-Organize, note count, Clear, Exit) */}
+            <div className={`relative ${activeNotes.length > 0 ? 'block' : 'block md:hidden'}`} ref={overflowMenuRef}>
+              <button
+                onClick={() => setShowOverflowMenu((v) => !v)}
+                className="flex items-center justify-center w-8 h-8 rounded-full cursor-pointer transition-colors duration-300 touch-manipulation"
+                style={{
+                  background: 'var(--color-pill-bg)',
+                  border: '1px solid var(--color-pill-border)',
+                  color: 'var(--color-nav-text)',
+                }}
+                title="More options"
+                aria-label="More options"
+                aria-expanded={showOverflowMenu}
+              >
+                <MoreHorizontal size={15} />
               </button>
-            )}
+              <AnimatePresence>
+                {showOverflowMenu && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                    transition={{ duration: 0.15 }}
+                    className="absolute right-0 mt-2 w-52 rounded-xl backdrop-blur-md shadow-[0_12px_32px_rgba(0,0,0,0.28)] p-1.5 z-50 transition-colors duration-300"
+                    style={{
+                      background: 'var(--color-menu-bg)',
+                      border: '1px solid var(--color-nav-border)',
+                      color: 'var(--color-nav-text)',
+                    }}
+                  >
+                    {/* Mobile-only controls inside ... menu */}
+                    <div className="md:hidden">
+                      <div
+                        className="flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold font-['Nunito']"
+                        style={{ color: 'var(--color-nav-text)' }}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Sparkles size={13} color={isAutoOrganize ? '#D99B26' : 'var(--color-nav-muted)'} />
+                          Auto-Organize
+                        </span>
+                        <button
+                          onClick={() => setIsAutoOrganize((v) => !v)}
+                          disabled={isOrganizing}
+                          aria-pressed={isAutoOrganize}
+                          className="relative inline-flex items-center rounded-full border-0 cursor-pointer"
+                          style={{
+                            width: 34,
+                            height: 18,
+                            background: isAutoOrganize
+                              ? 'linear-gradient(135deg, #F4CB78 0%, #E5A93C 100%)'
+                              : 'rgba(128, 128, 128, 0.28)',
+                          }}
+                        >
+                          <span
+                            className="absolute rounded-full bg-[#FFFDF8] shadow transition-all duration-200"
+                            style={{ width: 12, height: 12, left: isAutoOrganize ? 19 : 3, top: 3 }}
+                          />
+                        </button>
+                      </div>
+                      <div
+                        className="px-3 py-1.5 text-[11px] font-semibold font-['Nunito'] tabular-nums mb-1"
+                        style={{
+                          color: 'var(--color-nav-muted)',
+                          borderBottom: '1px solid var(--color-pill-border)',
+                        }}
+                      >
+                        {doneCount}/{activeNotes.length} notes done
+                      </div>
+                    </div>
 
-            {/* Done count - hides text on mobile */}
-            <AnimatePresence>
-              {doneCount > 0 && (
-                <motion.div initial={{ scale: 0, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0, opacity: 0 }} className="flex items-center gap-1 px-2 py-1 md:px-3 md:py-1.5 rounded-full bg-emerald-100/50 border border-emerald-400/50">
-                  <span className="text-sm">✅</span>
-                  <span className="text-xs md:text-sm font-semibold text-emerald-500 font-['Nunito']">
-                    {doneCount} <span className="hidden md:inline">done</span>
-                  </span>
-                </motion.div>
-              )}
-            </AnimatePresence>
+                    {activeNotes.length > 0 && (
+                      <button
+                        onClick={() => {
+                          setShowOverflowMenu(false);
+                          handleClearAll();
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left text-xs font-semibold font-['Nunito'] hover:bg-rose-500/15 cursor-pointer border-0 bg-transparent transition-colors touch-manipulation"
+                        style={{ color: 'var(--color-danger-text)' }}
+                      >
+                        <Trash2 size={13} />
+                        Clear all notes…
+                      </button>
+                    )}
 
-            {/* Exit button - hides text on mobile */}
-            <button onClick={logout} className="flex items-center gap-1 px-2 py-1 md:px-3 md:py-1.5 rounded-full border border-[#c97f4e] bg-gradient-to-br from-[#fef3c7] to-[#fce7f3] shadow-sm hover:opacity-80 cursor-pointer transition-all" title="Sign out">
-              <LogOut size={14} color="#c97f4e" />
-              <span className="hidden md:inline text-sm font-bold text-[#c97f4e] font-['Nunito']">Exit</span>
+                    <button
+                      onClick={() => {
+                        setShowOverflowMenu(false);
+                        logout();
+                      }}
+                      className="md:hidden w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left text-xs font-semibold font-['Nunito'] cursor-pointer border-0 bg-transparent transition-colors touch-manipulation"
+                      style={{ color: 'var(--color-nav-muted)' }}
+                    >
+                      <LogOut size={13} />
+                      Exit
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {/* Visually muted Exit button (desktop inline) */}
+            <button
+              onClick={logout}
+              className="hidden md:flex items-center gap-1.5 px-2.5 py-1 md:px-3 md:py-1.5 rounded-full cursor-pointer transition-all duration-300"
+              style={{
+                background: 'var(--color-pill-bg)',
+                border: '1px solid var(--color-pill-border)',
+                color: 'var(--color-nav-muted)',
+              }}
+              title="Sign out"
+            >
+              <LogOut size={13} />
+              <span className="hidden md:inline text-xs font-semibold font-['Nunito']">Exit</span>
             </button>
           </div>
         </motion.nav>
@@ -513,14 +671,14 @@ export default function App() {
             initial={{ y: -40, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: -40, opacity: 0 }}
-            className="fixed top-[56px] md:top-[64px] left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-4 py-2 rounded-full shadow-lg"
+            className="fixed top-[58px] md:top-[64px] left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-4 py-1.5 rounded-full shadow-lg"
             style={{
-              background: 'linear-gradient(135deg, #7c3aed 0%, #a78bfa 100%)',
-              color: 'white',
+              background: 'linear-gradient(135deg, #F4CB78 0%, #E5A93C 100%)',
+              color: '#2B1D0E',
               fontSize: 13,
-              fontWeight: 600,
+              fontWeight: 700,
               fontFamily: 'Nunito, sans-serif',
-              boxShadow: '0 4px 20px rgba(124,58,237,0.4)',
+              boxShadow: '0 6px 22px rgba(244, 203, 120, 0.35)',
             }}
           >
             <motion.span
@@ -544,11 +702,14 @@ export default function App() {
             setScale={setBoardScale}
             totalNotes={activeNotes.length}
             doneNotes={doneCount}
+            isMobile={isMobile}
           >
             <AnimatePresence>
               {activeNotes.map((note) => (
                 <StickyNote
                   key={note.id} note={note} whiteboardRef={whiteboardRef}
+                  boardScale={boardScale}
+                  isMobile={isMobile}
                   onDelete={handleDelete} onToggleDone={handleToggleDone}
                   onPositionChange={handlePositionChange} onInteract={bringToFront}
                   onArchive={handleArchive} onEditRequest={handleEditRequest}
@@ -570,11 +731,14 @@ export default function App() {
       {/* ── New Note FAB ── */}
       {currentUser && (
         <div style={{ position: 'relative', zIndex: 35 }}>
-          <NewNoteButton onClick={() => {
-            setEditingNote(null);
-            setShowModal(true);
-            playNewNoteSound();
-          }} />
+          <NewNoteButton
+            spawnPulse={noteSpawnPulse}
+            onClick={() => {
+              setEditingNote(null);
+              setShowModal(true);
+              playNewNoteSound();
+            }}
+          />
         </div>
       )}
 

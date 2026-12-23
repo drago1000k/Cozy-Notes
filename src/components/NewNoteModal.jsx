@@ -200,8 +200,7 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
           animate={{ scale: 1, opacity: 1, y: 0, rotate: 0 }}
           exit={{ scale: 0.7, opacity: 0, y: 40, rotate: 5 }}
           transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-          className="relative"
-          style={{ width: 340 }}
+          className="relative w-[calc(100vw-24px)] max-w-[360px]"
         >
           {/* Tape strip */}
           <div
@@ -218,7 +217,7 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
 
           {/* Note body */}
           <div
-            className="relative rounded-lg shadow-2xl overflow-hidden"
+            className="relative rounded-lg shadow-2xl overflow-y-auto max-h-[85dvh]"
             style={{
               background: color.bg,
               border: `2px solid ${color.border}50`,
@@ -277,13 +276,13 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
                   ))}
                 </div>
                 
-                {/* Title Input */}
+                {/* Title Input (min 16px on mobile to prevent iOS Safari auto-zoom) */}
                 <input
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   onKeyDown={handleKeyDown}
                   placeholder="Note Title..."
-                  className="w-full font-handwriting text-xl font-bold outline-none bg-transparent relative z-10"
+                  className="w-full font-handwriting text-base md:text-xl font-bold outline-none bg-transparent relative z-10"
                   style={{
                     color: '#3d2b1f',
                     caretColor: color.border,
@@ -384,7 +383,7 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
                   </AnimatePresence>
                 </div>
 
-                {/* Body Textarea (ContentEditable) */}
+                {/* Body Textarea (ContentEditable - min 16px on mobile to prevent iOS Safari auto-zoom) */}
                 <div
                   ref={editorRef}
                   contentEditable
@@ -392,7 +391,7 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
                   onKeyDown={handleKeyDown}
                   onKeyUp={updateFormats}
                   onMouseUp={updateFormats}
-                  className="w-full font-handwriting text-lg outline-none bg-transparent relative z-10"
+                  className="w-full font-handwriting text-base md:text-lg outline-none bg-transparent relative z-10"
                   style={{
                     color: '#3d2b1f',
                     caretColor: color.border,

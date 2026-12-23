@@ -1,7 +1,14 @@
-import { motion } from 'framer-motion';
-import { useState, useRef } from 'react';
-import { X, Check, Archive } from 'lucide-react';
+import { motion, useMotionValue, animate } from 'framer-motion';
+import { useState, useRef, useEffect } from 'react';
+import { X, Check, Archive, Pencil } from 'lucide-react';
 import { playCrinkle, playPop, playScribble } from '../utils/audio';
+
+const BOARD_MAX_X = 2500 - 162;
+const BOARD_MAX_Y = 1500 - 168;
+const DRAG_THRESHOLD_PX = 6;
+const DOUBLE_TAP_MS = 320;
+const DOUBLE_TAP_DIST_PX = 20;
+const EDIT_COOLDOWN_MS = 350;
 
 const NOTE_COLORS = [
   { bg: '#fef3c7', border: '#f59e0b', shadow: 'rgba(245,158,11,0.28)' },
@@ -14,13 +21,33 @@ const NOTE_COLORS = [
   { bg: '#e0f2fe', border: '#38bdf8', shadow: 'rgba(56,189,248,0.28)' },
 ];
 
-export default function StickyNote({ note, whiteboardRef, onDelete, onToggleDone, onPositionChange, onInteract, onArchive, onEditRequest }) {
+export default function StickyNote({ note, boardScale = 1, isMobile = false, onDelete, onToggleDone, onPositionChange, onInteract, onArchive, onEditRequest }) {
   const color = NOTE_COLORS[note.colorIndex % NOTE_COLORS.length];
   const [isDragging, setIsDragging] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
-  const dragOffset = useRef({ x: 0, y: 0 });
-  const lastTapRef = useRef(0);
+  const lastTapRef = useRef({ noteId: null, time: 0, x: 0, y: 0 });
+  const lastEditOpenRef = useRef(0);
   const hasDraggedRef = useRef(false);
+  const isPointerDownRef = useRef(false);
+  const dragStartRef = useRef({ clientX: 0, clientY: 0, startX: 0, startY: 0, scale: 1 });
+  const latestPosRef = useRef({ x: note.x, y: note.y });
+
+  // GPU-composited motion values for silky 60fps dragging with zero React re-renders per frame
+  const x = useMotionValue(note.x);
+  const y = useMotionValue(note.y);
+
+  // Sync external position changes (e.g., Auto-Organize or Firestore updates) when not dragging
+  useEffect(() => {
+    if (isPointerDownRef.current) return;
+    if (Math.abs(x.get() - note.x) < 0.5 && Math.abs(y.get() - note.y) < 0.5) return;
+    latestPosRef.current = { x: note.x, y: note.y };
+    const ctrlX = animate(x, note.x, { duration: 0.35, ease: 'easeOut' });
+    const ctrlY = animate(y, note.y, { duration: 0.35, ease: 'easeOut' });
+    return () => {
+      ctrlX.stop();
+      ctrlY.stop();
+    };
+  }, [note.x, note.y, x, y]);
 
   // Teal sea-glass styling for AI notes
   const isAi = note.isAi;
@@ -30,82 +57,290 @@ export default function StickyNote({ note, whiteboardRef, onDelete, onToggleDone
     shadow: 'rgba(20, 184, 166, 0.4)'
   } : color;
 
-  // Double-tap detection
-  const handleBodyClick = (e) => {
-    if (isDragging || hasDraggedRef.current) return;
+  // Cooldown-guarded edit opener so native dblclick and custom double-tap never double-fire
+  const openEdit = (e) => {
+    if (isDragging || hasDraggedRef.current || isArchiving) return;
     const now = Date.now();
-    if (now - lastTapRef.current < 350) {
-      e.stopPropagation();
-      if (onEditRequest) onEditRequest(note);
+    if (now - lastEditOpenRef.current < EDIT_COOLDOWN_MS) return;
+    lastEditOpenRef.current = now;
+    lastTapRef.current = { noteId: null, time: 0, x: 0, y: 0 };
+    if (e) e.stopPropagation();
+    if (onEditRequest) onEditRequest(note);
+  };
+
+  // Unified single-source double-click / double-tap detector (NEVER opens on a single click/tap)
+  const handleCardClick = (e) => {
+    if (isDragging || hasDraggedRef.current || isArchiving) return;
+    e.stopPropagation();
+
+    const now = Date.now();
+    const clickX = e.clientX ?? 0;
+    const clickY = e.clientY ?? 0;
+    const prev = lastTapRef.current;
+
+    const isSameNote = prev.noteId === note.id;
+    const isWithinTime = now - prev.time <= DOUBLE_TAP_MS;
+    const isWithinDist = Math.hypot(clickX - prev.x, clickY - prev.y) <= DOUBLE_TAP_DIST_PX;
+
+    if (isSameNote && isWithinTime && isWithinDist) {
+      openEdit(e);
+      return;
     }
-    lastTapRef.current = now;
+
+    lastTapRef.current = { noteId: note.id, time: now, x: clickX, y: clickY };
+    if (!isMobile && onInteract) onInteract(note.id);
+  };
+
+  const handleDoubleClick = (e) => {
+    openEdit(e);
+  };
+
+  // Pointer-based drag accounting for board zoom scale so the note tracks the cursor 1:1.
+  // IMPORTANT: Do NOT call setPointerCapture or setIsDragging on initial pointerdown,
+  // otherwise clicks/dblclicks get retargeted away from the note body and swallowed.
+  const handlePointerDown = (e) => {
+    if (isArchiving || e.button !== 0) return;
+    isPointerDownRef.current = true;
+    hasDraggedRef.current = false;
+    dragStartRef.current = {
+      pointerId: e.pointerId,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      startX: x.get(),
+      startY: y.get(),
+      scale: boardScale || 1,
+    };
+    latestPosRef.current = { x: x.get(), y: y.get() };
+  };
+
+  const handlePointerMove = (e) => {
+    if (!isPointerDownRef.current) return;
+    const { pointerId, clientX, clientY, startX, startY, scale } = dragStartRef.current;
+    const rawDx = e.clientX - clientX;
+    const rawDy = e.clientY - clientY;
+
+    if (!hasDraggedRef.current) {
+      if (Math.hypot(rawDx, rawDy) < DRAG_THRESHOLD_PX) return;
+      hasDraggedRef.current = true;
+      e.currentTarget.setPointerCapture?.(pointerId);
+      setIsDragging(true);
+      if (onInteract) onInteract(note.id);
+      playCrinkle();
+    }
+
+    const nextX = Math.round(Math.max(0, Math.min(startX + rawDx / scale, BOARD_MAX_X)));
+    const nextY = Math.round(Math.max(0, Math.min(startY + rawDy / scale, BOARD_MAX_Y)));
+    x.set(nextX);
+    y.set(nextY);
+    latestPosRef.current = { x: nextX, y: nextY };
+  };
+
+  const handlePointerEnd = (e) => {
+    if (!isPointerDownRef.current) return;
+    isPointerDownRef.current = false;
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+
+    if (!hasDraggedRef.current) {
+      setIsDragging(false);
+      return;
+    }
+
+    setIsDragging(false);
+
+    // Check for archive drop
+    const chestZone = document.getElementById('archive-chest-zone');
+    if (chestZone && note.done) {
+      const rect = chestZone.getBoundingClientRect();
+      if (
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom
+      ) {
+        setIsArchiving(true);
+        setTimeout(() => {
+          if (onArchive) onArchive(note.id);
+        }, 300);
+        return;
+      }
+    }
+
+    // Commit final clamped coordinates ONCE on drag end
+    onPositionChange(note.id, latestPosRef.current);
   };
 
   const BTN_SIZE = 20; // visual size; click area via padding
 
-  return (
-    <motion.div
-      drag={!isArchiving}
-      dragMomentum={false}
-      dragConstraints={whiteboardRef}
-      dragElastic={0.03}
-      initial={{ x: note.x, y: note.y, scale: 0.6, opacity: 0, rotate: note.rotation }}
-      animate={isArchiving ? { scale: 0, opacity: 0 } : { x: note.x, y: note.y, scale: 1, opacity: 1, rotate: note.rotation }}
-      exit={{ scale: 0.3, opacity: 0, transition: { duration: 0.18 } }}
-      whileDrag={{ scale: 1.07 }}
-      whileHover={{ scale: isDragging ? 1.07 : 1.02 }}
-      onPointerDown={() => {
-        hasDraggedRef.current = false;
-        if (onInteract) onInteract(note.id);
-      }}
-      onDragStart={() => {
-        setIsDragging(true);
-        hasDraggedRef.current = true;
-        dragOffset.current = { x: 0, y: 0 };
-        playCrinkle();
-      }}
-      onDragEnd={(e, info) => {
-        setIsDragging(false);
-        
-        // Check for archive drop
-        const chestZone = document.getElementById('archive-chest-zone');
-        if (chestZone && note.done) {
-          const rect = chestZone.getBoundingClientRect();
-          // Use pointer coordinates to check if dropped inside chest
-          if (
-            e.clientX >= rect.left &&
-            e.clientX <= rect.right &&
-            e.clientY >= rect.top &&
-            e.clientY <= rect.bottom
-          ) {
-            setIsArchiving(true);
-            setTimeout(() => {
-              if (onArchive) onArchive(note.id);
-            }, 300); // Wait for shrink animation
-            return;
-          }
-        }
+  // Mobile (< 768px): clean scrollable list card (never modifies saved x, y coords)
+  if (isMobile) {
+    return (
+      <motion.div
+        layout
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.94 }}
+        transition={{ duration: 0.18, ease: 'easeOut' }}
+        className="relative w-full rounded-xl overflow-hidden touch-manipulation"
+        style={{
+          background: noteStyle.bg,
+          border: `1.5px solid ${noteStyle.border}66`,
+          boxShadow: isAi
+            ? `0 4px 16px ${noteStyle.shadow}`
+            : `0 4px 12px rgba(45, 30, 18, 0.1), inset 0 1px 0 rgba(255,255,255,0.85)`,
+        }}
+      >
+        <div
+          onClick={handleCardClick}
+          onDoubleClick={handleDoubleClick}
+          className="px-4 pt-3.5 pb-2 cursor-pointer touch-manipulation"
+        >
+          {(note.title || isAi) && (
+            <div
+              className="font-['Patrick_Hand'] font-bold text-[19px] leading-snug mb-1"
+              style={{
+                color: isAi ? '#0f766e' : '#2C1E14',
+                borderBottom: `1px dashed ${noteStyle.border}45`,
+                paddingBottom: 4,
+              }}
+            >
+              {note.title || (isAi && '✨ Stranger')}
+            </div>
+          )}
+          <div
+            dangerouslySetInnerHTML={{
+              __html: (new RegExp('<[a-z][\\s\\S]*>', 'i').test(note.text || ''))
+                ? (note.text || '')
+                : (note.text || '')
+                    .replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                    .replace(/\n/g, '<br/>')
+                    .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
+                    .replace(/\*(.*?)\*/g, '<i>$1</i>')
+                    .replace(/__(.*?)__/g, '<u>$1</u>'),
+            }}
+            className="font-['Patrick_Hand'] text-[17px] leading-relaxed break-words whitespace-pre-wrap"
+            style={{
+              color: isAi ? '#115e59' : '#342419',
+              textDecoration: note.done ? 'line-through' : 'none',
+              opacity: note.done ? 0.52 : 1,
+            }}
+          />
+        </div>
 
-        onPositionChange(note.id, {
-          x: note.x + info.offset.x,
-          y: note.y + info.offset.y,
-        });
-      }}
-      transition={{ type: 'spring', stiffness: 280, damping: 24 }}
+        <div className="flex items-center justify-between px-4 pb-2.5 pt-1">
+          <span
+            className="text-xs font-semibold font-['Nunito']"
+            style={{ color: isAi ? '#0F625B' : '#5C544E' }}
+          >
+            {note.date}
+            {note.done ? ' · Done ✓' : ''}
+          </span>
+
+          <div className="flex items-center gap-1.5">
+            {note.done && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onArchive) onArchive(note.id);
+                }}
+                title="Move to Archive"
+                aria-label="Move to archive"
+                className="w-9 h-9 rounded-full flex items-center justify-center bg-white/85 border border-amber-600/70 text-amber-700 cursor-pointer touch-manipulation"
+              >
+                <Archive size={15} />
+              </button>
+            )}
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onEditRequest) onEditRequest(note);
+              }}
+              title="Edit note"
+              aria-label="Edit note"
+              className="w-9 h-9 rounded-full flex items-center justify-center bg-white/85 cursor-pointer touch-manipulation"
+              style={{ border: `1.5px solid ${noteStyle.border}88`, color: '#4A3222' }}
+            >
+              <Pencil size={14} />
+            </button>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleDone(note.id);
+                playScribble();
+              }}
+              title={note.done ? 'Unmark' : 'Mark done'}
+              aria-label={note.done ? 'Unmark done' : 'Mark done'}
+              className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer touch-manipulation"
+              style={{
+                border: `1.5px solid ${noteStyle.border}`,
+                background: note.done ? noteStyle.border : 'rgba(255,255,255,0.85)',
+                color: note.done ? '#FFFFFF' : noteStyle.border,
+              }}
+            >
+              <Check size={15} strokeWidth={2.8} />
+            </button>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onDelete(note.id);
+                playPop();
+              }}
+              title="Delete note"
+              aria-label="Delete note"
+              className="w-9 h-9 rounded-full flex items-center justify-center bg-white/85 border border-red-400 text-red-500 cursor-pointer touch-manipulation"
+            >
+              <X size={15} strokeWidth={2.8} />
+            </button>
+          </div>
+        </div>
+      </motion.div>
+    );
+  }
+
+  return (
+    /* OUTER WRAPPER: strictly handles ONLY position (x/y), zIndex, and dragging.
+       No whileHover, no rotate, no layout, and no CSS transitions here. */
+    <motion.div
+      className="touch-none"
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerEnd}
+      onPointerCancel={handlePointerEnd}
+      onDoubleClick={handleDoubleClick}
+      exit={{ scale: 0.3, opacity: 0, transition: { duration: 0.18 } }}
       style={{
         position: 'absolute',
         top: 0,
         left: 0,
+        x,
+        y,
         width: 162,
         minHeight: 168,
         cursor: isDragging ? 'grabbing' : 'grab',
         zIndex: isDragging ? 9999 : (note.zIndex || 10),
         userSelect: 'none',
         WebkitUserSelect: 'none',
-        touchAction: 'none', // Prevents scrolling while dragging
+        touchAction: 'none',
+        willChange: isDragging ? 'transform' : 'auto',
+        transition: 'none',
       }}
     >
-      {/* Tape strip */}
+      {/* INNER CARD WRAPPER: handles subtle resting tilt, hover lift, and shadow only. */}
+      <motion.div
+        initial={{ scale: 0.6, opacity: 0, rotate: note.rotation }}
+        animate={
+          isArchiving
+            ? { scale: 0, opacity: 0, y: 0, rotate: 0 }
+            : isDragging
+            ? { scale: 1.04, opacity: 1, y: 0, rotate: 0 }
+            : { scale: 1, opacity: 1, y: 0, rotate: note.rotation }
+        }
+        whileHover={!isDragging && !isArchiving ? { y: -3, scale: 1.02, rotate: 0 } : undefined}
+        transition={{ duration: 0.18, ease: 'easeOut' }}
+        style={{ position: 'relative', width: '100%' }}
+      >
+      {/* Tape strip (pointer-events-none so clicks/dblclicks pass cleanly to the note) */}
       <div
         style={{
           position: 'absolute',
@@ -119,26 +354,33 @@ export default function StickyNote({ note, whiteboardRef, onDelete, onToggleDone
           backdropFilter: 'blur(2px)',
           borderRadius: 3,
           zIndex: 2,
+          pointerEvents: 'none',
+          transition: 'none',
         }}
       />
 
-      {/* Paper body */}
+      {/* Paper body — SINGLE click/dblclick listener so events never bubble & double-count */}
       <div
         className="paper-texture"
+        onClick={handleCardClick}
+        title={isAi ? "A message from afar" : "Double-click to edit"}
         style={{
           position: 'relative',
           width: '100%',
           minHeight: 168,
-          borderRadius: 3,
+          borderRadius: 10,
           display: 'flex',
           flexDirection: 'column',
-          padding: '18px 13px 12px',
+          padding: '18px 14px 12px',
           background: noteStyle.bg,
-          border: `1.5px solid ${noteStyle.border}55`,
-          boxShadow: isAi 
-            ? `0 0 15px ${noteStyle.shadow}, inset 0 0 10px rgba(255,255,255,0.5)`
-            : `3px 6px 18px ${noteStyle.shadow}, inset 0 1px 0 rgba(255,255,255,0.88), 0 1px 4px rgba(0,0,0,0.08)`,
+          border: `1.5px solid ${noteStyle.border}66`,
+          boxShadow: isAi
+            ? `0 0 18px ${noteStyle.shadow}, inset 0 1px 0 rgba(255,255,255,0.65), 0 8px 20px rgba(15, 40, 38, 0.16)`
+            : isDragging
+            ? `0 16px 32px rgba(45, 30, 18, 0.22), 0 4px 12px ${noteStyle.shadow}, inset 0 1px 0 rgba(255,255,255,0.9)`
+            : `0 6px 16px rgba(45, 30, 18, 0.12), 0 2px 6px ${noteStyle.shadow}, inset 0 1px 0 rgba(255,255,255,0.9)`,
           backdropFilter: isAi ? 'blur(4px)' : 'none',
+          transition: isDragging ? 'none' : 'box-shadow 0.18s ease, opacity 0.2s ease',
         }}
       >
         {/* Ruled lines */}
@@ -154,20 +396,17 @@ export default function StickyNote({ note, whiteboardRef, onDelete, onToggleDone
           />
         ))}
 
-        {/* Title Header */}
+        {/* Title Header (click bubbles once to paper body handler) */}
         {(note.title || isAi) && (
           <div
-            onClick={handleBodyClick}
-            onTouchEnd={handleBodyClick}
-            title={isAi ? "A message from afar" : "Double-tap to edit"}
             style={{
               fontFamily: "'Patrick Hand', cursive",
               fontSize: 19,
               fontWeight: 'bold',
-              color: isAi ? '#0f766e' : '#3d2b1f',
-              borderBottom: `2px dashed ${noteStyle.border}40`,
-              paddingBottom: 4,
-              marginBottom: 4,
+              color: isAi ? '#0f766e' : '#2C1E14',
+              borderBottom: `1.5px dashed ${noteStyle.border}55`,
+              paddingBottom: 5,
+              marginBottom: 6,
               lineHeight: 1.2,
               wordBreak: 'break-word',
             }}
@@ -176,11 +415,8 @@ export default function StickyNote({ note, whiteboardRef, onDelete, onToggleDone
           </div>
         )}
 
-        {/* Text content */}
+        {/* Text content (click bubbles once to paper body handler) */}
         <div
-          onClick={handleBodyClick}
-          onTouchEnd={handleBodyClick}
-          title={isAi ? "A message from afar" : "Double-tap to edit"}
           dangerouslySetInnerHTML={{
             __html: (new RegExp('<[a-z][\\s\\S]*>', 'i').test(note.text || '')) 
               ? (note.text || '') 
@@ -193,17 +429,17 @@ export default function StickyNote({ note, whiteboardRef, onDelete, onToggleDone
           }}
           style={{
             fontFamily: "'Patrick Hand', cursive",
-            fontSize: 17,
-            lineHeight: 1.55,
-            color: isAi ? '#115e59' : '#3d2b1f',
+            fontSize: 16.5,
+            lineHeight: 1.5,
+            color: isAi ? '#115e59' : '#342419',
             margin: 0,
             flex: 1,
             wordBreak: 'break-word',
             whiteSpace: 'pre-wrap',
             textDecoration: note.done ? 'line-through' : 'none',
-            opacity: note.done ? 0.48 : 1,
+            opacity: note.done ? 0.5 : 1,
             transition: 'opacity 0.28s ease',
-            paddingBottom: 10,
+            paddingBottom: 12,
             position: 'relative',
             zIndex: 1,
           }}
@@ -216,7 +452,14 @@ export default function StickyNote({ note, whiteboardRef, onDelete, onToggleDone
             position: 'relative', zIndex: 1,
           }}
         >
-          <span style={{ fontSize: 9, color: `${noteStyle.border}88`, fontFamily: 'Nunito, sans-serif' }}>
+          <span
+            style={{
+              fontSize: 12,
+              fontWeight: 600,
+              color: isAi ? '#0F625B' : '#5C544E',
+              fontFamily: 'Nunito, sans-serif',
+            }}
+          >
             {note.date}
           </span>
 
@@ -311,11 +554,14 @@ export default function StickyNote({ note, whiteboardRef, onDelete, onToggleDone
           style={{
             position: 'absolute', bottom: 0, right: 0,
             width: 0, height: 0, borderStyle: 'solid',
-            borderWidth: '0 0 16px 16px',
-            borderColor: `transparent transparent ${noteStyle.border}55 transparent`,
+            borderWidth: '0 0 14px 14px',
+            borderColor: `transparent transparent ${noteStyle.border}45 transparent`,
+            borderBottomRightRadius: 10,
+            pointerEvents: 'none',
           }}
         />
       </div>
+      </motion.div>
     </motion.div>
   );
 }
