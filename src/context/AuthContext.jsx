@@ -46,6 +46,7 @@ export function AuthProvider({ children }) {
 
   const value = {
     currentUser,
+    authLoading: loading,
     login,
     register,
     loginWithGoogle,

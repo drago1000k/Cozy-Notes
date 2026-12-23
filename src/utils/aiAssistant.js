@@ -147,13 +147,27 @@ Your task:
   const raw = await callGemini(prompt);
   const parsed = extractJSON(raw);
 
-  // Validate and clamp coordinates to canvas bounds
-  return parsed.map((item) => ({
-    id: item.id,
-    newX: Math.max(20, Math.min(Number(item.newX) || 100, 2338)), // canvas 2500 - note width 162
-    newY: Math.max(20, Math.min(Number(item.newY) || 100, 1332)), // canvas 1500 - note height 168
-    newColorIndex: Math.max(0, Math.min(Number(item.newColorIndex) || 0, 7)),
-  }));
+  if (!Array.isArray(parsed) || parsed.length === 0) {
+    return [];
+  }
+
+  // Strictly validate entries and clamp coordinates to canvas bounds.
+  // Drop any entry missing a valid ID or finite numeric coordinates so
+  // callers never overwrite existing notes with NaN/fallback defaults.
+  return parsed
+    .filter((item) => {
+      if (!item || typeof item.id !== 'string' || item.id.trim() === '') return false;
+      const x = Number(item.newX);
+      const y = Number(item.newY);
+      const c = Number(item.newColorIndex);
+      return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(c);
+    })
+    .map((item) => ({
+      id: item.id,
+      newX: Math.max(20, Math.min(Number(item.newX), 2338)), // canvas 2500 - note width 162
+      newY: Math.max(20, Math.min(Number(item.newY), 1332)), // canvas 1500 - note height 168
+      newColorIndex: Math.max(0, Math.min(Math.round(Number(item.newColorIndex)), 7)),
+    }));
 }
 
 /**
@@ -203,9 +217,20 @@ Your task:
   const raw = await callGemini(prompt);
   const parsed = extractJSON(raw);
 
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Invalid JSON object returned from Gemini categorizeSingleNote.');
+  }
+
+  const x = Number(parsed.newX);
+  const y = Number(parsed.newY);
+  const c = Number(parsed.newColorIndex);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(c)) {
+    throw new Error('Gemini categorizeSingleNote returned non-finite coordinates.');
+  }
+
   return {
-    newX: Math.max(20, Math.min(Number(parsed.newX) || 200, 2338)),
-    newY: Math.max(20, Math.min(Number(parsed.newY) || 200, 1332)),
-    newColorIndex: Math.max(0, Math.min(Number(parsed.newColorIndex) || 0, 7)),
+    newX: Math.max(20, Math.min(x, 2338)),
+    newY: Math.max(20, Math.min(y, 1332)),
+    newColorIndex: Math.max(0, Math.min(Math.round(c), 7)),
   };
 }

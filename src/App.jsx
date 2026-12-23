@@ -49,7 +49,7 @@ function getRandomNotePosition(viewportEl, scale = 1) {
 
 export default function App() {
   const { currentUser, logout } = useAuth();
-  const { notes, setNotes, moodState, setMoodState, loading } = useFirestoreSync();
+  const { notes, setNotes, moodState, setMoodState, loading, isLoaded } = useFirestoreSync();
 
   const [showModal, setShowModal] = useState(false);
   const [showArchiveModal, setShowArchiveModal] = useState(false);
@@ -57,7 +57,7 @@ export default function App() {
   const [mascotState, setMascotState] = useState('idle');
   const [timerState, setTimerState] = useState('idle'); 
   const [timeLeft, setTimeLeft] = useState(25 * 60);
-  const [, setMaxZIndex] = useState(20);
+  const maxZIndexRef = useRef(20);
   
   const [boardScale, setBoardScale] = useState(1);
 
@@ -70,6 +70,24 @@ export default function App() {
   const viewportRef = useRef(null);
   const celebrateTimeoutRef = useRef(null);
   const aiTimeoutRef = useRef(null);
+
+  // Cancel any pending delayed AI bottle reply on logout or unmount
+  useEffect(() => {
+    if (!currentUser && aiTimeoutRef.current) {
+      clearTimeout(aiTimeoutRef.current);
+      aiTimeoutRef.current = null;
+    }
+    return () => {
+      if (aiTimeoutRef.current) {
+        clearTimeout(aiTimeoutRef.current);
+        aiTimeoutRef.current = null;
+      }
+      if (celebrateTimeoutRef.current) {
+        clearTimeout(celebrateTimeoutRef.current);
+        celebrateTimeoutRef.current = null;
+      }
+    };
+  }, [currentUser]);
 
   const currentMood = moodState.current;
   const isRaining = currentMood === 'rainy';
@@ -112,10 +130,10 @@ export default function App() {
   }, [showModal, mascotState]);
 
   // ── Feature 2: Bulk-organize effect ────────────────────────────────────────
-  // Fires whenever the Auto-Organize toggle is switched ON.
-  // Calls the AI, then animates all notes to their new cluster positions.
+  // Fires whenever the Auto-Organize toggle is switched ON (only after Firestore hydration).
+  // Safely merges only valid finite coordinates/colorIndex back into prevNotes.
   useEffect(() => {
-    if (!isAutoOrganize) return;
+    if (!isAutoOrganize || !isLoaded) return;
 
     const activeNotes = notes.filter((n) => !n.archived);
     if (activeNotes.length < 2) return; // Nothing meaningful to organize with < 2 notes
@@ -126,18 +144,37 @@ export default function App() {
     bulkOrganizeNotes(activeNotes)
       .then((updates) => {
         if (cancelled) return;
-        setNotes((prev) =>
-          prev.map((n) => {
-            const update = updates.find((u) => u.id === n.id);
+        if (!Array.isArray(updates) || updates.length === 0) return;
+
+        const validUpdates = new Map();
+        for (const u of updates) {
+          if (
+            u &&
+            typeof u.id === 'string' &&
+            Number.isFinite(u.newX) &&
+            Number.isFinite(u.newY) &&
+            Number.isFinite(u.newColorIndex)
+          ) {
+            validUpdates.set(u.id, u);
+          }
+        }
+        if (validUpdates.size === 0) return;
+
+        setNotes((prev) => {
+          let changed = false;
+          const next = prev.map((n) => {
+            const update = validUpdates.get(n.id);
             if (!update) return n;
+            changed = true;
             return {
               ...n,
               x: update.newX,
               y: update.newY,
               colorIndex: update.newColorIndex,
             };
-          })
-        );
+          });
+          return changed ? next : prev;
+        });
       })
       .catch((err) => {
         if (!cancelled) {
@@ -151,10 +188,10 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  // We intentionally only re-run when `isAutoOrganize` flips to true,
+  // We intentionally only re-run when `isAutoOrganize` flips to true (or finishes hydrating),
   // not on every notes change, to avoid an infinite update loop.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAutoOrganize]);
+  }, [isAutoOrganize, isLoaded]);
 
   const handleSelectMood = useCallback((moodId) => {
     setMoodState((prev) => {
@@ -183,11 +220,9 @@ export default function App() {
   };
 
   const bringToFront = useCallback((id) => {
-    setMaxZIndex((prev) => {
-      const nextZ = prev + 1;
-      setNotes((notesList) => notesList.map((n) => (n.id === id ? { ...n, zIndex: nextZ } : n)));
-      return nextZ;
-    });
+    maxZIndexRef.current += 1;
+    const nextZ = maxZIndexRef.current;
+    setNotes((notesList) => notesList.map((n) => (n.id === id ? { ...n, zIndex: nextZ } : n)));
   }, [setNotes]);
 
   // ── Feature 2: Smart Insertion for New Notes ───────────────────────────────
@@ -195,45 +230,56 @@ export default function App() {
   // (immediate feedback), then the AI figures out where it really belongs and
   // flies the note to its correct cluster via a follow-up state update.
   const handleAddNote = useCallback((title, text, colorIndex, isAi = false) => {
+    if (!isLoaded) {
+      console.warn('[App] Ignored addNote before Firestore hydration completed.');
+      return;
+    }
+
     const pos = getRandomNotePosition(viewportRef.current, boardScale);
     const rotation = (Math.random() - 0.5) * 6;
     const newNoteId = `note-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    maxZIndexRef.current += 1;
+    const nextZ = maxZIndexRef.current;
 
-    setMaxZIndex((prevZ) => {
-      const nextZ = prevZ + 1;
-      setNotes((prev) => {
-        if (prev.some(n => n.id === newNoteId)) return prev;
-        const newNote = {
-          id: newNoteId, title, text, colorIndex,
-          x: pos.x, y: pos.y, rotation, zIndex: nextZ,
-          done: false, date: formatDate(), isAi,
-        };
+    const newNote = {
+      id: newNoteId, title, text, colorIndex,
+      x: pos.x, y: pos.y, rotation, zIndex: nextZ,
+      done: false, date: formatDate(), isAi,
+    };
 
-        // If Auto-Organize is active, immediately schedule an AI categorization
-        // call so the note will "fly" to its correct cluster after the AI responds.
-        if (isAutoOrganize) {
-          const existingActiveNotes = prev.filter((n) => !n.archived);
-          categorizeSingleNote(newNote, existingActiveNotes)
-            .then(({ newX, newY, newColorIndex }) => {
-              setNotes((current) =>
-                current.map((n) =>
-                  n.id === newNoteId
-                    ? { ...n, x: newX, y: newY, colorIndex: newColorIndex }
-                    : n
-                )
-              );
-            })
-            .catch((err) => {
-              console.error('[Auto-Organize] categorizeSingleNote failed:', err);
-            });
-        }
+    const existingActiveNotes = notes.filter((n) => !n.archived);
 
-        return [...prev, newNote];
-      });
-      return nextZ;
+    setNotes((prev) => {
+      if (prev.some((n) => n.id === newNoteId)) return prev;
+      return [...prev, newNote];
     });
     playNewNoteSound();
-  }, [setNotes, boardScale, isAutoOrganize]);
+
+    // Side effect kept outside the state updater so StrictMode won't invoke Gemini twice
+    if (isAutoOrganize) {
+      categorizeSingleNote(newNote, existingActiveNotes)
+        .then(({ newX, newY, newColorIndex }) => {
+          if (
+            !Number.isFinite(newX) ||
+            !Number.isFinite(newY) ||
+            !Number.isFinite(newColorIndex)
+          ) {
+            return;
+          }
+          setNotes((current) => {
+            if (!current.some((n) => n.id === newNoteId)) return current;
+            return current.map((n) =>
+              n.id === newNoteId
+                ? { ...n, x: newX, y: newY, colorIndex: newColorIndex }
+                : n
+            );
+          });
+        })
+        .catch((err) => {
+          console.error('[Auto-Organize] categorizeSingleNote failed:', err);
+        });
+    }
+  }, [setNotes, boardScale, isAutoOrganize, isLoaded, notes]);
 
   const handleUpdateNote = useCallback((id, updatedData) => {
     setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, ...updatedData } : n)));
@@ -241,12 +287,12 @@ export default function App() {
   }, [setNotes]);
 
   const handleDelete = useCallback((id) => {
-    setNotes((prev) => prev.filter((n) => n.id !== id));
+    setNotes((prev) => prev.filter((n) => n.id !== id), { allowEmpty: true });
   }, [setNotes]);
 
   const handleClearAll = useCallback(() => {
     if (window.confirm('Are you sure you want to delete all notes?')) {
-      setNotes([]);
+      setNotes([], { allowEmpty: true });
     }
   }, [setNotes]);
 
@@ -271,7 +317,7 @@ export default function App() {
   }, [setNotes]);
 
   const handleDeleteArchived = useCallback((id) => {
-    setNotes((prev) => prev.filter((n) => n.id !== id));
+    setNotes((prev) => prev.filter((n) => n.id !== id), { allowEmpty: true });
   }, [setNotes]);
 
   const handleEditRequest = useCallback((note) => {
