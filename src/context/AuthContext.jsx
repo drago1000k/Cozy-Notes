@@ -46,31 +46,51 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     let active = true;
+    let authStateReady = false;
+    let redirectReady = false;
 
-    // Safely resolve any pending Google redirect result once on mount
-    // without blocking onAuthStateChanged or authLoading.
-    getRedirectResult(auth)
-      .then((result) => {
+    const finishLoadingIfReady = () => {
+      if (active && authStateReady && redirectReady) {
+        setLoading(false);
+      }
+    };
+
+    // Wait for both getRedirectResult and initial onAuthStateChanged before
+    // clearing authLoading so Login never intercepts a returning redirect.
+    async function resolveRedirect() {
+      try {
+        const result = await getRedirectResult(auth);
         if (active && result?.user) {
           setCurrentUser(result.user);
         }
-      })
-      .catch((err) => {
-        if (!active || !err) return;
-        if (err.code === 'auth/popup-closed-by-user') {
-          setAuthError('Google sign-in was canceled before finishing.');
-        } else if (err.code === 'auth/unauthorized-domain') {
-          setAuthError(
-            'This domain is not authorized in Firebase Authentication. Add it under Authorized domains in the Firebase Console.'
-          );
-        } else {
-          setAuthError('Unable to complete Google sign-in. Please try again.');
+      } catch (err) {
+        if (active && err) {
+          if (err.code === 'auth/popup-closed-by-user') {
+            setAuthError('Google sign-in was canceled before finishing.');
+          } else if (err.code === 'auth/unauthorized-domain') {
+            setAuthError(
+              'This domain is not authorized in Firebase Authentication. Add it under Authorized domains in the Firebase Console.'
+            );
+          } else {
+            setAuthError(
+              err.message || 'Unable to complete Google sign-in. Please try again.'
+            );
+          }
         }
-      });
+      } finally {
+        redirectReady = true;
+        finishLoadingIfReady();
+      }
+    }
+
+    resolveRedirect();
 
     const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setCurrentUser(user);
-      setLoading(false);
+      if (active) {
+        setCurrentUser(user);
+      }
+      authStateReady = true;
+      finishLoadingIfReady();
     });
 
     return () => {

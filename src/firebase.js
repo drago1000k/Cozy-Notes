@@ -30,9 +30,15 @@ if (missingEnvKeys.length > 0 && typeof console !== 'undefined') {
   );
 }
 
+const PRODUCTION_AUTH_DOMAIN = 'cozy-notes-alos.vercel.app';
+const envAuthDomain =
+  sanitizeAuthDomain(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN) || 'todolist-alos.firebaseapp.com';
+const isProductionHost =
+  typeof window !== 'undefined' && window.location.hostname === PRODUCTION_AUTH_DOMAIN;
+
 const firebaseConfig = {
   apiKey: sanitizeEnvValue(import.meta.env.VITE_FIREBASE_API_KEY) || "AIzaSyCegsrJJDryMoXgNB3r7F_ywtUzJAGjwU0",
-  authDomain: sanitizeAuthDomain(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN) || "todolist-alos.firebaseapp.com",
+  authDomain: isProductionHost ? PRODUCTION_AUTH_DOMAIN : envAuthDomain,
   projectId: sanitizeEnvValue(import.meta.env.VITE_FIREBASE_PROJECT_ID) || "todolist-alos",
   storageBucket: sanitizeEnvValue(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET) || "todolist-alos.firebasestorage.app",
   messagingSenderId: sanitizeEnvValue(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID) || "1030535580845",
