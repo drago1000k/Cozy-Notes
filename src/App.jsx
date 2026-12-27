@@ -1,5 +1,5 @@
-import { useState, useRef, useCallback, useEffect } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
+import { AnimatePresence, motion, Reorder } from 'framer-motion';
 import Whiteboard from './components/Whiteboard';
 import StickyNote from './components/StickyNote';
 import NewNoteModal from './components/NewNoteModal';
@@ -10,12 +10,26 @@ import MoodSelector from './components/MoodSelector';
 import TimerModal from './components/TimerModal';
 import AuthScreen from './components/AuthScreen';
 import ArchiveModal from './components/ArchiveModal';
-import { toggleRainSound, playSplash, playChime, playMoodSound, playAlarm, playNewNoteSound } from './utils/audio';
+import ReminderAlertModal from './components/ReminderAlertModal';
+import ReportModal from './components/ReportModal';
+import {
+  toggleRainSound,
+  playSplash,
+  playChime,
+  playMoodSound,
+  playAlarm,
+  playNewNoteSound,
+  playReminderChime,
+} from './utils/audio';
+import {
+  isReminderDue,
+  formatReminderLabel,
+  getNoteReminderTitle,
+} from './utils/reminderUtils';
 import { getAiResponse } from './utils/aiResponse';
-import { bulkOrganizeNotes, categorizeSingleNote } from './utils/aiAssistant';
 import { useAuth } from './context/AuthContext';
 import { useFirestoreSync } from './hooks/useFirestoreSync';
-import { LogOut, Sparkles, MoreHorizontal, Trash2 } from 'lucide-react';
+import { LogOut, MoreHorizontal, Trash2, Bell, Check, X, MessageSquarePlus } from 'lucide-react';
 
 function formatDate() {
   return new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -53,7 +67,11 @@ export default function App() {
 
   const [showModal, setShowModal] = useState(false);
   const [showArchiveModal, setShowArchiveModal] = useState(false);
+  const [showReportModal, setShowReportModal] = useState(false);
   const [showOverflowMenu, setShowOverflowMenu] = useState(false);
+  const [showRemindersPopover, setShowRemindersPopover] = useState(false);
+  const [alertQueue, setAlertQueue] = useState([]);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [noteSpawnPulse, setNoteSpawnPulse] = useState(0);
   const [editingNote, setEditingNote] = useState(null);
   const [mascotState, setMascotState] = useState('idle');
@@ -61,8 +79,16 @@ export default function App() {
   const [timeLeft, setTimeLeft] = useState(25 * 60);
   const maxZIndexRef = useRef(20);
   const overflowMenuRef = useRef(null);
+  const remindersPopoverRef = useRef(null);
+  const notifiedKeysRef = useRef(new Set());
+  const notesLatestRef = useRef(notes);
+  useEffect(() => {
+    notesLatestRef.current = notes;
+  }, [notes]);
   
   const [boardScale, setBoardScale] = useState(1);
+  const [localMobileOrder, setLocalMobileOrder] = useState(null);
+  const localMobileOrderRef = useRef(null);
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
@@ -73,26 +99,21 @@ export default function App() {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  // ── Feature 2: Auto-Organize toggle state ──────────────────────────────────
-  const [isAutoOrganize, setIsAutoOrganize] = useState(false);
-  // Tracks whether a bulk-organize AI call is currently in flight
-  const [isOrganizing, setIsOrganizing] = useState(false);
-
   const whiteboardRef = useRef(null);
   const viewportRef = useRef(null);
   const celebrateTimeoutRef = useRef(null);
-  const aiTimeoutRef = useRef(null);
+  const bottleTimeoutRef = useRef(null);
 
-  // Cancel any pending delayed AI bottle reply on logout or unmount
+  // Cancel any pending delayed bottle reply on logout or unmount
   useEffect(() => {
-    if (!currentUser && aiTimeoutRef.current) {
-      clearTimeout(aiTimeoutRef.current);
-      aiTimeoutRef.current = null;
+    if (!currentUser && bottleTimeoutRef.current) {
+      clearTimeout(bottleTimeoutRef.current);
+      bottleTimeoutRef.current = null;
     }
     return () => {
-      if (aiTimeoutRef.current) {
-        clearTimeout(aiTimeoutRef.current);
-        aiTimeoutRef.current = null;
+      if (bottleTimeoutRef.current) {
+        clearTimeout(bottleTimeoutRef.current);
+        bottleTimeoutRef.current = null;
       }
       if (celebrateTimeoutRef.current) {
         clearTimeout(celebrateTimeoutRef.current);
@@ -123,25 +144,114 @@ export default function App() {
   useEffect(() => {
     const handler = (e) => {
       const tag = document.activeElement?.tagName;
-      if (e.key === 'n' && !showModal && tag !== 'TEXTAREA' && tag !== 'INPUT') {
+      if (e.key === 'n' && !showModal && !showReportModal && tag !== 'TEXTAREA' && tag !== 'INPUT') {
         setShowModal(true);
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [showModal]);
+  }, [showModal, showReportModal]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (overflowMenuRef.current && !overflowMenuRef.current.contains(e.target)) {
         setShowOverflowMenu(false);
       }
+      if (remindersPopoverRef.current && !remindersPopoverRef.current.contains(e.target)) {
+        setShowRemindersPopover(false);
+      }
     };
-    if (showOverflowMenu) {
+    if (showOverflowMenu || showRemindersPopover) {
       document.addEventListener('mousedown', handleClickOutside);
     }
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [showOverflowMenu]);
+  }, [showOverflowMenu, showRemindersPopover]);
+
+  // ── Batch 3: Reminder Trigger Engine (12s interval + visibilitychange + focus) ──
+  useEffect(() => {
+    if (!currentUser || !isLoaded) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setAlertQueue([]);
+      notifiedKeysRef.current.clear();
+      return;
+    }
+
+    const checkDueReminders = () => {
+      const now = Date.now();
+      setNowTick(now);
+
+      const dueNotes = (notesLatestRef.current || [])
+        .filter((n) => isReminderDue(n, now))
+        .sort((a, b) => a.reminderAt - b.reminderAt);
+
+      if (dueNotes.length === 0) return;
+
+      const newlyDue = [];
+      for (const n of dueNotes) {
+        const key = `${n.id}:${n.reminderAt}`;
+        if (!notifiedKeysRef.current.has(key)) {
+          notifiedKeysRef.current.add(key);
+          newlyDue.push(n);
+        }
+      }
+
+      if (newlyDue.length > 0) {
+        playReminderChime();
+
+        if (
+          typeof document !== 'undefined' &&
+          document.hidden &&
+          typeof window !== 'undefined' &&
+          'Notification' in window &&
+          Notification.permission === 'granted'
+        ) {
+          try {
+            const firstTitle = getNoteReminderTitle(newlyDue[0]);
+            const body =
+              newlyDue.length > 1
+                ? `${firstTitle} (+${newlyDue.length - 1} more due)`
+                : firstTitle;
+            const notif = new Notification('Cozy Notes Reminder', { body });
+            notif.onclick = () => {
+              window.focus();
+              notif.close();
+            };
+          } catch {
+            // Silently ignore notification errors
+          }
+        }
+      }
+
+      setAlertQueue((prev) => {
+        const existing = new Set(prev);
+        let changed = false;
+        const next = [...prev];
+        for (const n of dueNotes) {
+          if (!existing.has(n.id)) {
+            next.push(n.id);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    };
+
+    checkDueReminders();
+    const intervalId = setInterval(checkDueReminders, 12000);
+    const onVisibility = () => {
+      if (!document.hidden) checkDueReminders();
+    };
+    const onFocus = () => checkDueReminders();
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [currentUser, isLoaded]);
 
   useEffect(() => {
     if (mascotState === 'celebrating') return;
@@ -152,70 +262,6 @@ export default function App() {
       setMascotState('idle');
     }
   }, [showModal, mascotState]);
-
-  // ── Feature 2: Bulk-organize effect ────────────────────────────────────────
-  // Fires whenever the Auto-Organize toggle is switched ON (only after Firestore hydration).
-  // Safely merges only valid finite coordinates/colorIndex back into prevNotes.
-  useEffect(() => {
-    if (!isAutoOrganize || !isLoaded) return;
-
-    const activeNotes = notes.filter((n) => !n.archived);
-    if (activeNotes.length < 2) return; // Nothing meaningful to organize with < 2 notes
-
-    let cancelled = false;
-    setTimeout(() => setIsOrganizing(true), 0);
-
-    bulkOrganizeNotes(activeNotes)
-      .then((updates) => {
-        if (cancelled) return;
-        if (!Array.isArray(updates) || updates.length === 0) return;
-
-        const validUpdates = new Map();
-        for (const u of updates) {
-          if (
-            u &&
-            typeof u.id === 'string' &&
-            Number.isFinite(u.newX) &&
-            Number.isFinite(u.newY) &&
-            Number.isFinite(u.newColorIndex)
-          ) {
-            validUpdates.set(u.id, u);
-          }
-        }
-        if (validUpdates.size === 0) return;
-
-        setNotes((prev) => {
-          let changed = false;
-          const next = prev.map((n) => {
-            const update = validUpdates.get(n.id);
-            if (!update) return n;
-            changed = true;
-            return {
-              ...n,
-              x: update.newX,
-              y: update.newY,
-              colorIndex: update.newColorIndex,
-            };
-          });
-          return changed ? next : prev;
-        });
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          console.error('[Auto-Organize] bulkOrganizeNotes failed:', err);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setIsOrganizing(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  // We intentionally only re-run when `isAutoOrganize` flips to true (or finishes hydrating),
-  // not on every notes change, to avoid an infinite update loop.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAutoOrganize, isLoaded]);
 
   const handleSelectMood = useCallback((moodId) => {
     setMoodState((prev) => {
@@ -249,11 +295,7 @@ export default function App() {
     setNotes((notesList) => notesList.map((n) => (n.id === id ? { ...n, zIndex: nextZ } : n)));
   }, [setNotes]);
 
-  // ── Feature 2: Smart Insertion for New Notes ───────────────────────────────
-  // When Auto-Organize is ON, the note is placed at a random position first
-  // (immediate feedback), then the AI figures out where it really belongs and
-  // flies the note to its correct cluster via a follow-up state update.
-  const handleAddNote = useCallback((title, text, colorIndex, isAi = false) => {
+  const handleAddNote = useCallback((title, text, colorIndex, isAi = false, extra = {}) => {
     if (!isLoaded) {
       console.warn('[App] Ignored addNote before Firestore hydration completed.');
       return;
@@ -265,46 +307,118 @@ export default function App() {
     maxZIndexRef.current += 1;
     const nextZ = maxZIndexRef.current;
 
-    const newNote = {
-      id: newNoteId, title, text, colorIndex,
-      x: pos.x, y: pos.y, rotation, zIndex: nextZ,
-      done: false, date: formatDate(), isAi,
-    };
-
-    const existingActiveNotes = notes.filter((n) => !n.archived);
-
     setNotes((prev) => {
       if (prev.some((n) => n.id === newNoteId)) return prev;
+      const maxOrder = prev.reduce(
+        (max, n, i) => Math.max(max, typeof n.mobileOrder === 'number' ? n.mobileOrder : i),
+        -1
+      );
+      const newNote = {
+        id: newNoteId,
+        title,
+        text,
+        colorIndex,
+        x: pos.x,
+        y: pos.y,
+        rotation,
+        zIndex: nextZ,
+        done: false,
+        date: formatDate(),
+        isAi,
+        mobileOrder: maxOrder + 1,
+        ...(extra.type ? { type: extra.type } : {}),
+        ...(Array.isArray(extra.items) ? { items: extra.items } : {}),
+      };
       return [...prev, newNote];
     });
     playNewNoteSound();
     setNoteSpawnPulse((p) => p + 1);
+  }, [setNotes, boardScale, isLoaded]);
 
-    // Side effect kept outside the state updater so StrictMode won't invoke Gemini twice
-    if (isAutoOrganize) {
-      categorizeSingleNote(newNote, existingActiveNotes)
-        .then(({ newX, newY, newColorIndex }) => {
-          if (
-            !Number.isFinite(newX) ||
-            !Number.isFinite(newY) ||
-            !Number.isFinite(newColorIndex)
-          ) {
-            return;
-          }
-          setNotes((current) => {
-            if (!current.some((n) => n.id === newNoteId)) return current;
-            return current.map((n) =>
-              n.id === newNoteId
-                ? { ...n, x: newX, y: newY, colorIndex: newColorIndex }
-                : n
-            );
-          });
-        })
-        .catch((err) => {
-          console.error('[Auto-Organize] categorizeSingleNote failed:', err);
-        });
-    }
-  }, [setNotes, boardScale, isAutoOrganize, isLoaded, notes]);
+  const handleToggleChecklistItem = useCallback((noteId, itemId) => {
+    setNotes((prev) =>
+      prev.map((n) => {
+        if (n.id !== noteId || !Array.isArray(n.items)) return n;
+        return {
+          ...n,
+          items: n.items.map((item) =>
+            item.id === itemId ? { ...item, checked: !item.checked } : item
+          ),
+        };
+      })
+    );
+  }, [setNotes]);
+
+  const handleReminderDone = useCallback((noteId) => {
+    if (!isLoaded) return;
+    setNotes((prev) =>
+      prev.map((n) =>
+        n.id === noteId ? { ...n, done: true, reminderFired: true } : n
+      )
+    );
+    setAlertQueue((prev) => prev.filter((id) => id !== noteId));
+    setMascotState('celebrating');
+    if (celebrateTimeoutRef.current) clearTimeout(celebrateTimeoutRef.current);
+    celebrateTimeoutRef.current = setTimeout(() => setMascotState('idle'), 2000);
+  }, [isLoaded, setNotes]);
+
+  const handleReminderSnooze = useCallback((noteId, deltaMs) => {
+    if (!isLoaded) return;
+    const nextTime = Date.now() + deltaMs;
+    setNotes((prev) =>
+      prev.map((n) =>
+        n.id === noteId ? { ...n, reminderAt: nextTime, reminderFired: false } : n
+      )
+    );
+    setAlertQueue((prev) => prev.filter((id) => id !== noteId));
+  }, [isLoaded, setNotes]);
+
+  const handleReminderDismiss = useCallback((noteId) => {
+    if (!isLoaded) return;
+    setNotes((prev) =>
+      prev.map((n) => (n.id === noteId ? { ...n, reminderFired: true } : n))
+    );
+    setAlertQueue((prev) => prev.filter((id) => id !== noteId));
+  }, [isLoaded, setNotes]);
+
+  const handleReminderOpen = useCallback((note) => {
+    if (!isLoaded || !note) return;
+    setNotes((prev) =>
+      prev.map((n) => (n.id === note.id ? { ...n, reminderFired: true } : n))
+    );
+    setAlertQueue((prev) => prev.filter((id) => id !== note.id));
+    setShowRemindersPopover(false);
+    setEditingNote(note);
+    setShowModal(true);
+  }, [isLoaded, setNotes]);
+
+  const handleClearReminder = useCallback((noteId) => {
+    if (!isLoaded) return;
+    setNotes((prev) =>
+      prev.map((n) =>
+        n.id === noteId ? { ...n, reminderAt: null, reminderFired: false } : n
+      )
+    );
+    setAlertQueue((prev) => prev.filter((id) => id !== noteId));
+  }, [isLoaded, setNotes]);
+
+  const handleCommitMobileOrder = useCallback((orderedIds) => {
+    if (!isLoaded || !Array.isArray(orderedIds) || orderedIds.length === 0) return;
+    const orderMap = new Map(orderedIds.map((id, idx) => [id, idx]));
+
+    setNotes((prev) => {
+      let changed = false;
+      const next = prev.map((n) => {
+        if (!orderMap.has(n.id)) return n;
+        const nextOrder = orderMap.get(n.id);
+        if (n.mobileOrder === nextOrder) return n;
+        changed = true;
+        // STRICTLY update mobileOrder only — never touch desktop x, y coordinates
+        return { ...n, mobileOrder: nextOrder };
+      });
+      return changed ? next : prev;
+    });
+  }, [isLoaded, setNotes]);
 
   const handleUpdateNote = useCallback((id, updatedData) => {
     setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, ...updatedData } : n)));
@@ -361,17 +475,74 @@ export default function App() {
 
   const handleSendBottle = useCallback((message) => {
     playSplash();
-    if (aiTimeoutRef.current) clearTimeout(aiTimeoutRef.current);
-    aiTimeoutRef.current = setTimeout(() => {
+    if (bottleTimeoutRef.current) clearTimeout(bottleTimeoutRef.current);
+    bottleTimeoutRef.current = setTimeout(() => {
       playChime();
       const response = getAiResponse(currentMood, message);
       handleAddNote('', response, 0, true);
     }, 10000);
   }, [currentMood, handleAddNote]);
 
-  const activeNotes = notes.filter((n) => !n.archived);
-  const archivedNotes = notes.filter((n) => n.archived);
+  const activeNotes = useMemo(() => notes.filter((n) => !n.archived), [notes]);
+  const archivedNotes = useMemo(() => notes.filter((n) => n.archived), [notes]);
   const doneCount = activeNotes.filter((n) => n.done).length;
+
+  const activeReminders = useMemo(() => {
+    return activeNotes
+      .filter((n) => !n.done && typeof n.reminderAt === 'number' && Number.isFinite(n.reminderAt))
+      .sort((a, b) => a.reminderAt - b.reminderAt);
+  }, [activeNotes]);
+
+  const validAlertQueueNotes = useMemo(() => {
+    const byId = new Map(activeNotes.map((n) => [n.id, n]));
+    return alertQueue
+      .map((id) => byId.get(id))
+      .filter((n) => n && !n.done && n.reminderAt && !n.reminderFired);
+  }, [activeNotes, alertQueue]);
+
+  const currentAlertNote = validAlertQueueNotes[0] || null;
+
+  // Sort active notes for mobile view by mobileOrder (falling back to array index)
+  const mobileBaseNotes = useMemo(() => {
+    return activeNotes
+      .map((note, idx) => ({
+        note,
+        order: typeof note.mobileOrder === 'number' ? note.mobileOrder : idx,
+        idx,
+      }))
+      .sort((a, b) => (a.order !== b.order ? a.order - b.order : a.idx - b.idx))
+      .map((entry) => entry.note);
+  }, [activeNotes]);
+
+  const mobileOrderedNotes = useMemo(() => {
+    if (!localMobileOrder) return mobileBaseNotes;
+    const byId = new Map(mobileBaseNotes.map((n) => [n.id, n]));
+    const ordered = localMobileOrder.map((id) => byId.get(id)).filter(Boolean);
+    // Append any newly added note not yet in local draft
+    for (const n of mobileBaseNotes) {
+      if (!localMobileOrder.includes(n.id)) ordered.push(n);
+    }
+    return ordered;
+  }, [localMobileOrder, mobileBaseNotes]);
+
+  const mobileOrderedIds = useMemo(
+    () => mobileOrderedNotes.map((n) => n.id),
+    [mobileOrderedNotes]
+  );
+
+  const handleMobileReorderPreview = useCallback((nextIds) => {
+    localMobileOrderRef.current = nextIds;
+    setLocalMobileOrder(nextIds);
+  }, []);
+
+  const handleMobileReorderEnd = useCallback(() => {
+    const finalIds = localMobileOrderRef.current;
+    localMobileOrderRef.current = null;
+    setLocalMobileOrder(null);
+    if (finalIds) {
+      handleCommitMobileOrder(finalIds);
+    }
+  }, [handleCommitMobileOrder]);
 
   const [magicalParticles, setMagicalParticles] = useState([]);
   useEffect(() => {
@@ -468,70 +639,6 @@ export default function App() {
           <div className="flex items-center gap-1.5 md:gap-2.5">
             <MoodSelector currentMood={currentMood} onSelectMood={handleSelectMood} />
 
-            {/* ── Feature 2: Auto-Organize Toggle (desktop inline; mobile inside ... menu) ── */}
-            <div
-              className="hidden md:flex items-center gap-1.5 px-2.5 py-1 md:px-3 md:py-1.5 rounded-full transition-colors duration-300"
-              style={{
-                background: 'var(--color-pill-bg)',
-                border: '1px solid var(--color-pill-border)',
-              }}
-            >
-              <Sparkles
-                size={14}
-                color={isAutoOrganize ? '#D99B26' : 'var(--color-nav-muted)'}
-                style={{ flexShrink: 0 }}
-              />
-              <span
-                className="hidden md:inline text-xs font-semibold font-['Nunito'] whitespace-nowrap transition-colors duration-300"
-                style={{ color: 'var(--color-nav-text)' }}
-              >
-                Auto-Organize
-              </span>
-              <button
-                id="auto-organize-toggle"
-                onClick={() => setIsAutoOrganize((v) => !v)}
-                disabled={isOrganizing}
-                title={isAutoOrganize ? 'Turn off Auto-Organize' : 'Turn on Auto-Organize (AI clusters notes semantically)'}
-                aria-pressed={isAutoOrganize}
-                className="relative inline-flex items-center rounded-full transition-all duration-300 focus:outline-none border-0"
-                style={{
-                  width: 36,
-                  height: 20,
-                  background: isAutoOrganize
-                    ? 'linear-gradient(135deg, #F4CB78 0%, #E5A93C 100%)'
-                    : 'rgba(128, 128, 128, 0.28)',
-                  cursor: isOrganizing ? 'wait' : 'pointer',
-                  boxShadow: isAutoOrganize
-                    ? '0 0 12px rgba(244, 203, 120, 0.45), inset 0 1px 0 rgba(255,255,255,0.4)'
-                    : 'inset 0 1px 2px rgba(0,0,0,0.18)',
-                }}
-              >
-                <motion.span
-                  layout
-                  transition={{ type: 'spring', stiffness: 500, damping: 30 }}
-                  className="absolute rounded-full bg-[#FFFDF8] shadow"
-                  style={{
-                    width: 14,
-                    height: 14,
-                    left: isAutoOrganize ? 19 : 3,
-                    top: 3,
-                  }}
-                />
-                {isOrganizing && (
-                  <motion.span
-                    className="absolute inset-0 flex items-center justify-center"
-                    animate={{ rotate: 360 }}
-                    transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}
-                  >
-                    <span
-                      className="rounded-full border-2 border-[#2B1D0E]/40 border-t-[#2B1D0E]"
-                      style={{ width: 10, height: 10, display: 'block' }}
-                    />
-                  </motion.span>
-                )}
-              </button>
-            </div>
-
             {/* Clean note count aligned with board header's X/Y done progress indicator (desktop) */}
             <div
               className="hidden md:flex items-center gap-1.5 px-2.5 py-1 md:px-3 md:py-1.5 rounded-full transition-colors duration-300"
@@ -546,8 +653,152 @@ export default function App() {
               </span>
             </div>
 
-            {/* Secondary overflow menu (desktop: Clear; mobile: Auto-Organize, note count, Clear, Exit) */}
-            <div className={`relative ${activeNotes.length > 0 ? 'block' : 'block md:hidden'}`} ref={overflowMenuRef}>
+            {/* Reminders Bell (desktop Top Bar) & shared popover */}
+            <div className="relative" ref={remindersPopoverRef}>
+              <button
+                type="button"
+                onClick={() => setShowRemindersPopover((v) => !v)}
+                className="hidden md:flex relative items-center justify-center w-8 h-8 rounded-full cursor-pointer transition-colors duration-300"
+                style={{
+                  background: 'var(--color-pill-bg)',
+                  border: '1px solid var(--color-pill-border)',
+                  color: 'var(--color-nav-text)',
+                }}
+                title="Reminders"
+                aria-label={`Reminders (${activeReminders.length} active)`}
+                aria-expanded={showRemindersPopover}
+              >
+                <Bell size={15} />
+                {activeReminders.length > 0 && (
+                  <span
+                    className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center text-xs font-bold font-['Nunito'] tabular-nums leading-none"
+                    style={{
+                      background: activeReminders.some((n) => n.reminderAt <= nowTick)
+                        ? '#B91C1C'
+                        : '#F4CB78',
+                      color: activeReminders.some((n) => n.reminderAt <= nowTick)
+                        ? '#FFFFFF'
+                        : '#2B1D0E',
+                    }}
+                  >
+                    {activeReminders.length > 9 ? '9+' : activeReminders.length}
+                  </span>
+                )}
+              </button>
+
+              <AnimatePresence>
+                {showRemindersPopover && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                    transition={{ duration: 0.15 }}
+                    className="absolute right-0 mt-2 w-[min(320px,calc(100vw-24px))] max-h-[60vh] overflow-y-auto rounded-xl backdrop-blur-md p-2 z-50"
+                    style={{
+                      background: 'var(--color-menu-bg)',
+                      border: '1px solid var(--color-nav-border)',
+                      color: 'var(--color-nav-text)',
+                      boxShadow: '0 16px 36px rgba(10, 11, 20, 0.32)',
+                    }}
+                  >
+                    <div
+                      className="flex items-center justify-between px-2 py-1.5 mb-1 border-b"
+                      style={{ borderColor: 'var(--color-pill-border)' }}
+                    >
+                      <span className="text-xs font-bold font-['Nunito']">
+                        Reminders ({activeReminders.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowRemindersPopover(false)}
+                        aria-label="Close reminders"
+                        className="w-6 h-6 rounded-full flex items-center justify-center bg-transparent border-0 cursor-pointer"
+                        style={{ color: 'var(--color-nav-muted)' }}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+
+                    {activeReminders.length === 0 ? (
+                      <p
+                        className="text-xs font-['Nunito'] px-2 py-4 text-center m-0"
+                        style={{ color: 'var(--color-nav-muted)' }}
+                      >
+                        No upcoming reminders.
+                      </p>
+                    ) : (
+                      <div className="flex flex-col divide-y" style={{ borderColor: 'var(--color-pill-border)' }}>
+                        {activeReminders.map((rem) => {
+                          const info = formatReminderLabel(rem.reminderAt, nowTick);
+                          return (
+                            <div
+                              key={rem.id}
+                              className="flex items-start justify-between gap-2 px-2 py-2.5"
+                              style={{ borderColor: 'var(--color-pill-border)' }}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleReminderOpen(rem)}
+                                className="flex-1 min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer touch-manipulation"
+                              >
+                                <div
+                                  className="text-xs font-bold font-['Nunito'] truncate"
+                                  style={{ color: 'var(--color-nav-text)' }}
+                                >
+                                  {getNoteReminderTitle(rem)}
+                                </div>
+                                <div
+                                  className="text-xs font-semibold font-['Nunito'] mt-0.5 tabular-nums"
+                                  style={{
+                                    color: info.isOverdue
+                                      ? 'var(--color-danger-text)'
+                                      : 'var(--color-nav-muted)',
+                                  }}
+                                >
+                                  {info.label}
+                                </div>
+                              </button>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleReminderDone(rem.id)}
+                                  title="Mark done"
+                                  aria-label="Mark reminder done"
+                                  className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer border-0 touch-manipulation"
+                                  style={{
+                                    background: 'var(--color-pill-bg)',
+                                    color: 'var(--color-nav-text)',
+                                  }}
+                                >
+                                  <Check size={13} strokeWidth={2.5} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleClearReminder(rem.id)}
+                                  title="Clear reminder"
+                                  aria-label="Clear reminder"
+                                  className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer border-0 touch-manipulation"
+                                  style={{
+                                    background: 'var(--color-pill-bg)',
+                                    color: 'var(--color-nav-muted)',
+                                  }}
+                                >
+                                  <X size={13} />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {/* Secondary overflow menu (desktop & mobile: Report / Feedback, Clear, Exit) */}
+            <div className="relative block" ref={overflowMenuRef}>
               <button
                 onClick={() => setShowOverflowMenu((v) => !v)}
                 className="flex items-center justify-center w-8 h-8 rounded-full cursor-pointer transition-colors duration-300 touch-manipulation"
@@ -576,37 +827,10 @@ export default function App() {
                       color: 'var(--color-nav-text)',
                     }}
                   >
-                    {/* Mobile-only controls inside ... menu */}
+                    {/* Mobile-only note count & Reminders entry inside ... menu */}
                     <div className="md:hidden">
                       <div
-                        className="flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold font-['Nunito']"
-                        style={{ color: 'var(--color-nav-text)' }}
-                      >
-                        <span className="flex items-center gap-2">
-                          <Sparkles size={13} color={isAutoOrganize ? '#D99B26' : 'var(--color-nav-muted)'} />
-                          Auto-Organize
-                        </span>
-                        <button
-                          onClick={() => setIsAutoOrganize((v) => !v)}
-                          disabled={isOrganizing}
-                          aria-pressed={isAutoOrganize}
-                          className="relative inline-flex items-center rounded-full border-0 cursor-pointer"
-                          style={{
-                            width: 34,
-                            height: 18,
-                            background: isAutoOrganize
-                              ? 'linear-gradient(135deg, #F4CB78 0%, #E5A93C 100%)'
-                              : 'rgba(128, 128, 128, 0.28)',
-                          }}
-                        >
-                          <span
-                            className="absolute rounded-full bg-[#FFFDF8] shadow transition-all duration-200"
-                            style={{ width: 12, height: 12, left: isAutoOrganize ? 19 : 3, top: 3 }}
-                          />
-                        </button>
-                      </div>
-                      <div
-                        className="px-3 py-1.5 text-[11px] font-semibold font-['Nunito'] tabular-nums mb-1"
+                        className="px-3 py-1.5 text-xs font-semibold font-['Nunito'] tabular-nums mb-1"
                         style={{
                           color: 'var(--color-nav-muted)',
                           borderBottom: '1px solid var(--color-pill-border)',
@@ -614,7 +838,49 @@ export default function App() {
                       >
                         {doneCount}/{activeNotes.length} notes done
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowOverflowMenu(false);
+                          setShowRemindersPopover(true);
+                        }}
+                        className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-left text-xs font-semibold font-['Nunito'] cursor-pointer border-0 bg-transparent transition-colors touch-manipulation"
+                        style={{ color: 'var(--color-nav-text)' }}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Bell size={13} />
+                          Reminders
+                        </span>
+                        {activeReminders.length > 0 && (
+                          <span
+                            className="text-xs font-bold px-1.5 py-0.5 rounded-full tabular-nums leading-none"
+                            style={{
+                              background: activeReminders.some((n) => n.reminderAt <= nowTick)
+                                ? '#B91C1C'
+                                : '#F4CB78',
+                              color: activeReminders.some((n) => n.reminderAt <= nowTick)
+                                ? '#FFFFFF'
+                                : '#2B1D0E',
+                            }}
+                          >
+                            {activeReminders.length}
+                          </span>
+                        )}
+                      </button>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowOverflowMenu(false);
+                        setShowReportModal(true);
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left text-xs font-semibold font-['Nunito'] cursor-pointer border-0 bg-transparent transition-colors touch-manipulation"
+                      style={{ color: 'var(--color-nav-text)' }}
+                    >
+                      <MessageSquarePlus size={13} />
+                      Report / Feedback
+                    </button>
 
                     {activeNotes.length > 0 && (
                       <button
@@ -664,34 +930,6 @@ export default function App() {
         </motion.nav>
       )}
 
-      {/* ── Auto-Organize status banner ── */}
-      <AnimatePresence>
-        {isOrganizing && (
-          <motion.div
-            initial={{ y: -40, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ y: -40, opacity: 0 }}
-            className="fixed top-[58px] md:top-[64px] left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-4 py-1.5 rounded-full shadow-lg"
-            style={{
-              background: 'linear-gradient(135deg, #F4CB78 0%, #E5A93C 100%)',
-              color: '#2B1D0E',
-              fontSize: 13,
-              fontWeight: 700,
-              fontFamily: 'Nunito, sans-serif',
-              boxShadow: '0 6px 22px rgba(244, 203, 120, 0.35)',
-            }}
-          >
-            <motion.span
-              animate={{ rotate: 360 }}
-              transition={{ duration: 1.5, repeat: Infinity, ease: 'linear' }}
-            >
-              ✨
-            </motion.span>
-            AI is organizing your notes…
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       {/* ── Whiteboard ── */}
       {currentUser && (
         <div className="absolute inset-0" style={{ zIndex: 10 }}>
@@ -704,18 +942,53 @@ export default function App() {
             doneNotes={doneCount}
             isMobile={isMobile}
           >
-            <AnimatePresence>
-              {activeNotes.map((note) => (
-                <StickyNote
-                  key={note.id} note={note} whiteboardRef={whiteboardRef}
-                  boardScale={boardScale}
-                  isMobile={isMobile}
-                  onDelete={handleDelete} onToggleDone={handleToggleDone}
-                  onPositionChange={handlePositionChange} onInteract={bringToFront}
-                  onArchive={handleArchive} onEditRequest={handleEditRequest}
-                />
-              ))}
-            </AnimatePresence>
+            {isMobile ? (
+              <Reorder.Group
+                axis="y"
+                values={mobileOrderedIds}
+                onReorder={handleMobileReorderPreview}
+                className="flex flex-col gap-3 list-none m-0 p-0"
+              >
+                <AnimatePresence>
+                  {mobileOrderedNotes.map((note) => (
+                    <StickyNote
+                      key={note.id}
+                      note={note}
+                      whiteboardRef={whiteboardRef}
+                      boardScale={boardScale}
+                      isMobile={true}
+                      onDelete={handleDelete}
+                      onToggleDone={handleToggleDone}
+                      onToggleChecklistItem={handleToggleChecklistItem}
+                      onPositionChange={handlePositionChange}
+                      onInteract={bringToFront}
+                      onArchive={handleArchive}
+                      onEditRequest={handleEditRequest}
+                      onMobileDragEnd={handleMobileReorderEnd}
+                    />
+                  ))}
+                </AnimatePresence>
+              </Reorder.Group>
+            ) : (
+              <AnimatePresence>
+                {activeNotes.map((note) => (
+                  <StickyNote
+                    key={note.id}
+                    note={note}
+                    whiteboardRef={whiteboardRef}
+                    boardScale={boardScale}
+                    isMobile={false}
+                    onDelete={handleDelete}
+                    onToggleDone={handleToggleDone}
+                    onToggleChecklistItem={handleToggleChecklistItem}
+                    onPositionChange={handlePositionChange}
+                    onInteract={bringToFront}
+                    onArchive={handleArchive}
+                    onEditRequest={handleEditRequest}
+                  />
+                ))}
+              </AnimatePresence>
+            )}
           </Whiteboard>
         </div>
       )}
@@ -756,6 +1029,25 @@ export default function App() {
       <AnimatePresence>
         {showArchiveModal && <ArchiveModal archivedNotes={archivedNotes} onClose={() => setShowArchiveModal(false)} onRestore={handleRestoreNote} onDeleteForever={handleDeleteArchived} />}
       </AnimatePresence>
+
+      <ReportModal
+        isOpen={showReportModal}
+        onClose={() => setShowReportModal(false)}
+        currentUser={currentUser}
+        currentMood={currentMood}
+      />
+
+      {/* Single Queued React Portal Reminder Alert Modal */}
+      <ReminderAlertModal
+        note={currentAlertNote}
+        nowMs={nowTick}
+        queueIndex={0}
+        queueTotal={validAlertQueueNotes.length}
+        onDone={handleReminderDone}
+        onSnooze={handleReminderSnooze}
+        onDismiss={handleReminderDismiss}
+        onOpenNote={handleReminderOpen}
+      />
     </div>
   );
 }

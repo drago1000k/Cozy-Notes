@@ -1,49 +1,202 @@
 import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, PenLine, Palette, Bold, Italic, Underline, Mic, MicOff, Loader2 } from 'lucide-react';
-import { formatSpeechWithAI } from '../utils/aiAssistant';
+import { X, PenLine, Palette, Bold, Italic, Underline, Mic, MicOff, Check, Plus, Bell } from 'lucide-react';
+import { buildDictationAppend, formatDictationTranscript } from '../utils/dictationFormat';
+import {
+  sanitizeNoteHtml,
+  plainTextToNoteHtml,
+  writeCleanSelectionToClipboard,
+} from '../utils/sanitizeNoteHtml';
+import InlineDateTimePicker from './InlineDateTimePicker';
+import {
+  getPresetReminderEpoch,
+  formatReminderLabel,
+} from '../utils/reminderUtils';
+
+const REMINDER_PRESETS = [
+  { id: '15m', label: '+15m' },
+  { id: '1h', label: '+1h' },
+  { id: 'tonight', label: '20:00' },
+  { id: 'tomorrow', label: 'Tmrw 9:00' },
+];
+
+const MAX_BODY_CHARS = 1000;
+const MIC_LANG_STORAGE_KEY = 'cozyNotes_micLang';
+const VALID_MIC_LANGS = ['vi-VN', 'en-US'];
+
+function makeItemId() {
+  return `item-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function stripBulletPrefix(line) {
+  return line.replace(/^\s*(?:[-*•])\s+/, '').trim();
+}
+
+function linesToChecklistItems(plainText) {
+  const parsed = (plainText || '')
+    .split('\n')
+    .map(stripBulletPrefix)
+    .filter(Boolean)
+    .map((lineText) => ({ id: makeItemId(), text: lineText, checked: false }));
+  return parsed.length > 0 ? parsed : [{ id: makeItemId(), text: '', checked: false }];
+}
+
+function checklistItemsToHtml(items) {
+  return (items || [])
+    .filter((it) => it.text && it.text.trim())
+    .map((it) => `- ${escapeHtml(it.text.trim())}`)
+    .join('<br>');
+}
+
+function htmlToPlainLines(html) {
+  return (html || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(div|p)>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>');
+}
+
+function getInitialMicLang() {
+  try {
+    const saved =
+      typeof window !== 'undefined'
+        ? window.localStorage.getItem(MIC_LANG_STORAGE_KEY)
+        : null;
+    return VALID_MIC_LANGS.includes(saved) ? saved : 'vi-VN';
+  } catch {
+    return 'vi-VN';
+  }
+}
+
+function escapeHtml(str) {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
 const NOTE_COLORS = [
-  { bg: '#fef3c7', border: '#f59e0b', label: 'Amber' },
-  { bg: '#fce7f3', border: '#ec4899', label: 'Pink' },
-  { bg: '#d1fae5', border: '#34d399', label: 'Mint' },
-  { bg: '#dbeafe', border: '#60a5fa', label: 'Sky' },
-  { bg: '#ede9fe', border: '#a78bfa', label: 'Lavender' },
-  { bg: '#fee2e2', border: '#f87171', label: 'Rose' },
-  { bg: '#fef9c3', border: '#facc15', label: 'Yellow' },
-  { bg: '#e0f2fe', border: '#38bdf8', label: 'Cyan' },
+  { bg: '#fef3c7', border: '#f59e0b', accent: '#B45309', track: 'rgba(180, 83, 9, 0.12)', label: 'Amber' },
+  { bg: '#fce7f3', border: '#ec4899', accent: '#BE185D', track: 'rgba(190, 24, 93, 0.12)', label: 'Pink' },
+  { bg: '#d1fae5', border: '#34d399', accent: '#047857', track: 'rgba(4, 120, 87, 0.12)', label: 'Mint' },
+  { bg: '#dbeafe', border: '#60a5fa', accent: '#1D4ED8', track: 'rgba(29, 78, 216, 0.12)', label: 'Sky' },
+  { bg: '#ede9fe', border: '#a78bfa', accent: '#6D28D9', track: 'rgba(109, 40, 217, 0.12)', label: 'Lavender' },
+  { bg: '#fee2e2', border: '#f87171', accent: '#B91C1C', track: 'rgba(185, 28, 28, 0.12)', label: 'Rose' },
+  { bg: '#fef9c3', border: '#facc15', accent: '#A16207', track: 'rgba(161, 98, 7, 0.12)', label: 'Yellow' },
+  { bg: '#e0f2fe', border: '#38bdf8', accent: '#0369A1', track: 'rgba(3, 105, 161, 0.12)', label: 'Cyan' },
 ];
+
+const IS_MAC =
+  typeof navigator !== 'undefined' &&
+  /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
 
 export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
   const [title, setTitle] = useState(editNote ? editNote.title || '' : '');
   const [text, setText] = useState(editNote ? editNote.text || '' : '');
+  const [noteType, setNoteType] = useState(editNote?.type === 'checklist' ? 'checklist' : 'note');
+  const [items, setItems] = useState(() => {
+    if (editNote?.type === 'checklist' && Array.isArray(editNote.items) && editNote.items.length > 0) {
+      return editNote.items.map((it) => ({
+        id: it.id || makeItemId(),
+        text: it.text || '',
+        checked: Boolean(it.checked),
+      }));
+    }
+    return [{ id: makeItemId(), text: '', checked: false }];
+  });
   const [colorIndex, setColorIndex] = useState(editNote && editNote.colorIndex !== undefined ? editNote.colorIndex : 0);
+  const [reminderAt, setReminderAt] = useState(
+    editNote && typeof editNote.reminderAt === 'number' && Number.isFinite(editNote.reminderAt)
+      ? editNote.reminderAt
+      : null
+  );
   const [formats, setFormats] = useState({ bold: false, italic: false, underline: false });
-  const [isMouseDownOnBackdrop, setIsMouseDownOnBackdrop] = useState(false);
+  const [isPointerDownOnBackdrop, setIsPointerDownOnBackdrop] = useState(false);
+  const [isReminderOpen, setIsReminderOpen] = useState(false);
+  const [backdropNudge, setBackdropNudge] = useState(0);
 
-  // Voice-to-text states
+  const [initSnap] = useState(() => ({
+    title: editNote ? editNote.title || '' : '',
+    text: editNote ? sanitizeNoteHtml(editNote.text || '') : '',
+    noteType: editNote?.type === 'checklist' ? 'checklist' : 'note',
+    itemsKey: JSON.stringify(
+      editNote?.type === 'checklist' && Array.isArray(editNote.items)
+        ? editNote.items.map((it) => ({ text: (it.text || '').trim(), checked: Boolean(it.checked) })).filter((it) => it.text !== '')
+        : []
+    ),
+    colorIndex: editNote && editNote.colorIndex !== undefined ? editNote.colorIndex : 0,
+    reminderAt:
+      editNote && typeof editNote.reminderAt === 'number' && Number.isFinite(editNote.reminderAt)
+        ? editNote.reminderAt
+        : null,
+  }));
+
+  const itemInputRefs = useRef({});
+  const pendingFocusItemIdRef = useRef(null);
+  const noteTypeRef = useRef(noteType);
+  useEffect(() => {
+    noteTypeRef.current = noteType;
+  }, [noteType]);
+
+  // Focus newly inserted or previous checklist row cleanly after render
+  useEffect(() => {
+    if (pendingFocusItemIdRef.current) {
+      const target = itemInputRefs.current[pendingFocusItemIdRef.current];
+      pendingFocusItemIdRef.current = null;
+      if (target) target.focus();
+    }
+  }, [items, noteType]);
+
+  // Voice-to-text states (direct browser SpeechRecognition into body only)
+  const [micLang, setMicLang] = useState(getInitialMicLang);
   const [isRecording, setIsRecording] = useState(false);
-  const [isProcessingVoice, setIsProcessingVoice] = useState(false);
+  const [interimTranscript, setInterimTranscript] = useState('');
   const [voiceError, setVoiceError] = useState('');
+  const speechSupported =
+    typeof window !== 'undefined' &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
 
   const editorRef = useRef(null);
   const recognitionRef = useRef(null);
+  const pendingRestartLangRef = useRef(null);
+  // Accurate pause tracking refs (never rely on stale React state closures)
+  const lastSpeechChangeRef = useRef(0);
+  const lastInterimRef = useRef('');
+  const pendingPauseMsRef = useRef(null);
+  const hasFinalInSessionRef = useRef(false);
+  const isNewSessionAppendRef = useRef(false);
 
   useEffect(() => {
-    // Always prefill contentEditable with existing content in edit mode
-    if (editorRef.current && editNote) {
-      editorRef.current.innerHTML = editNote.text || '';
-      setText(editNote.text || '');
+    try {
+      window.localStorage.setItem(MIC_LANG_STORAGE_KEY, micLang);
+    } catch {
+      // Ignore storage quota/privacy errors
     }
-    editorRef.current?.focus();
+  }, [micLang]);
+
+  useEffect(() => {
+    // Prefill contentEditable when opening in text mode (sanitizing any legacy highlight styles)
+    if (noteType !== 'checklist' && editorRef.current && editNote) {
+      const cleaned = sanitizeNoteHtml(editNote.text || '');
+      editorRef.current.innerHTML = cleaned;
+      setText(cleaned);
+    }
+    if (noteType !== 'checklist') {
+      editorRef.current?.focus();
+    }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Cleanup speech recognition on unmount to avoid memory leaks
   useEffect(() => {
     return () => {
+      pendingRestartLangRef.current = null;
       if (recognitionRef.current) {
         recognitionRef.current.abort();
+        recognitionRef.current = null;
       }
     };
   }, []);
@@ -69,17 +222,232 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
     setText(e.currentTarget.innerHTML);
   };
 
+  // Strip background-color / inline highlight styles on copy
+  const handleEditorCopy = (e) => {
+    writeCleanSelectionToClipboard(e);
+  };
+
+  // Strip background-color / inline highlight styles on cut & remove range cleanly
+  const handleEditorCut = (e) => {
+    const copied = writeCleanSelectionToClipboard(e);
+    if (!copied || !editorRef.current) return;
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0);
+      range.deleteContents();
+      range.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      setText(editorRef.current.innerHTML);
+    }
+  };
+
+  // Intercept paste, sanitize HTML down to clean B/I/U + line breaks, enforce 1000-char limit
+  const handleEditorPaste = (e) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    e.preventDefault();
+
+    const htmlData = e.clipboardData?.getData('text/html') || '';
+    const plainData = e.clipboardData?.getData('text/plain') || '';
+    const cleanHtml = htmlData
+      ? sanitizeNoteHtml(htmlData)
+      : plainTextToNoteHtml(plainData);
+
+    const sel = window.getSelection();
+    const selectedLen = sel && !sel.isCollapsed ? sel.toString().length : 0;
+    const currentLen = (editor.textContent || '').length - selectedLen;
+    const remaining = Math.max(0, MAX_BODY_CHARS - currentLen);
+    if (remaining <= 0) return;
+
+    // Parse cleanHtml and truncate text nodes if pasted content exceeds remaining limit
+    const temp = document.createElement('div');
+    temp.innerHTML = cleanHtml;
+    const totalPasteLen = (temp.textContent || '').length;
+
+    const fragment = document.createDocumentFragment();
+    if (totalPasteLen <= remaining) {
+      while (temp.firstChild) {
+        fragment.appendChild(temp.firstChild);
+      }
+    } else {
+      const safeTruncated = (temp.textContent || plainData).slice(0, remaining);
+      temp.innerHTML = plainTextToNoteHtml(safeTruncated);
+      while (temp.firstChild) {
+        fragment.appendChild(temp.firstChild);
+      }
+    }
+
+    if (sel && sel.rangeCount > 0 && editor.contains(sel.anchorNode)) {
+      const range = sel.getRangeAt(0);
+      range.deleteContents();
+      const lastNode = fragment.lastChild;
+      range.insertNode(fragment);
+      if (lastNode) {
+        range.setStartAfter(lastNode);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    } else {
+      editor.appendChild(fragment);
+    }
+
+    setText(editor.innerHTML);
+  };
+
+  const handleSwitchType = (nextType) => {
+    if (nextType === noteType) return;
+    if (nextType === 'checklist') {
+      const currentHtml = editorRef.current?.innerHTML ?? text;
+      const plain = htmlToPlainLines(currentHtml);
+      const nextItems = linesToChecklistItems(plain);
+      setItems(nextItems);
+      setNoteType('checklist');
+      pendingFocusItemIdRef.current = nextItems[nextItems.length - 1]?.id || null;
+    } else {
+      const joinedHtml = checklistItemsToHtml(items);
+      setText(joinedHtml);
+      setNoteType('note');
+      requestAnimationFrame(() => {
+        if (editorRef.current) {
+          editorRef.current.innerHTML = joinedHtml;
+          editorRef.current.focus();
+        }
+      });
+    }
+  };
+
+  const handleChecklistItemChange = (id, value) => {
+    setItems((prev) => prev.map((it) => (it.id === id ? { ...it, text: value } : it)));
+  };
+
+  const handleChecklistItemToggle = (id) => {
+    setItems((prev) => prev.map((it) => (it.id === id ? { ...it, checked: !it.checked } : it)));
+  };
+
+  const handleChecklistAddRow = (afterIndex = null) => {
+    const newId = makeItemId();
+    pendingFocusItemIdRef.current = newId;
+    setItems((prev) => {
+      const next = [...prev];
+      const insertAt = afterIndex === null ? next.length : afterIndex + 1;
+      next.splice(insertAt, 0, { id: newId, text: '', checked: false });
+      return next;
+    });
+  };
+
+  const handleChecklistItemKeyDown = (e, idx, item) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      handleSubmit();
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleChecklistAddRow(idx);
+      return;
+    }
+    if (e.key === 'Backspace' && item.text === '' && items.length > 1) {
+      e.preventDefault();
+      const prevIdx = Math.max(0, idx - 1);
+      pendingFocusItemIdRef.current = items[prevIdx]?.id || null;
+      setItems((prev) => prev.filter((it) => it.id !== item.id));
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      if (isReminderOpen) {
+        setIsReminderOpen(false);
+      } else {
+        onClose();
+      }
+    }
+  };
+
+  const cleanedChecklistItems = items
+    .map((it) => ({ ...it, text: (it.text || '').trim() }))
+    .filter((it) => it.text !== '');
+
+  const hasTextContent = text.replace(/<[^>]*>/g, '').trim() !== '';
+  const hasChecklistContent = cleanedChecklistItems.length > 0;
+  const canSubmit =
+    noteType === 'checklist'
+      ? hasChecklistContent || title.trim() !== ''
+      : hasTextContent || title.trim() !== '';
+
   const handleSubmit = () => {
-    const finalText = editorRef.current?.innerHTML || '';
-    const hasContent = finalText.replace(/<[^>]*>/g, '').trim() !== '' || title.trim() !== '';
-    if (hasContent) {
+    if (!canSubmit) return;
+
+    // Preserve reminderFired if editing without changing the timestamp;
+    // reset to false when setting a new reminder or clearing it.
+    const reminderChanged = (editNote?.reminderAt ?? null) !== (reminderAt ?? null);
+    const nextReminderFired =
+      reminderAt === null
+        ? false
+        : reminderChanged
+        ? false
+        : Boolean(editNote?.reminderFired);
+
+    // Non-intrusively request browser Notification permission when saving a reminder
+    if (
+      reminderAt !== null &&
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'default'
+    ) {
+      try {
+        Notification.requestPermission?.().catch(() => {});
+      } catch {
+        // Ignore unsupported/denied notification errors silently
+      }
+    }
+
+    const reminderPayload = {
+      reminderAt: reminderAt ?? null,
+      reminderFired: nextReminderFired,
+    };
+
+    if (noteType === 'checklist') {
+      const summaryText = cleanedChecklistItems.map((it) => `- ${it.text}`).join('\n');
       if (editNote && onUpdate) {
-        onUpdate(editNote.id, { title: title.trim(), text: finalText, colorIndex });
+        onUpdate(editNote.id, {
+          title: title.trim(),
+          text: summaryText,
+          colorIndex,
+          type: 'checklist',
+          items: cleanedChecklistItems,
+          ...reminderPayload,
+        });
       } else if (onAdd) {
-        onAdd(title.trim() || 'Untitled', finalText, colorIndex);
+        onAdd(title.trim(), summaryText, colorIndex, false, {
+          type: 'checklist',
+          items: cleanedChecklistItems,
+          ...reminderPayload,
+        });
       }
       onClose();
+      return;
     }
+
+    const finalText = sanitizeNoteHtml(editorRef.current?.innerHTML || '');
+    if (editNote && onUpdate) {
+      onUpdate(editNote.id, {
+        title: title.trim(),
+        text: finalText,
+        colorIndex,
+        type: 'note',
+        items: [],
+        ...reminderPayload,
+      });
+    } else if (onAdd) {
+      onAdd(title.trim(), finalText, colorIndex, false, {
+        type: 'note',
+        items: [],
+        ...reminderPayload,
+      });
+    }
+    onClose();
   };
 
   const handleKeyDown = (e) => {
@@ -87,96 +455,221 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
       handleSubmit();
     }
     if (e.key === 'Escape') {
-      onClose();
+      e.stopPropagation();
+      if (isReminderOpen) {
+        setIsReminderOpen(false);
+      } else {
+        onClose();
+      }
     }
   };
 
-  // ── Voice-to-Text: start / stop recording ──────────────────────────────────
-  const handleVoiceToggle = () => {
-    // Clear any previous error when user clicks the mic button
-    setVoiceError('');
-
-    if (isRecording) {
-      // Stop the ongoing recognition session
-      recognitionRef.current?.stop();
-      return;
-    }
-
-    // Check browser support
+  // ── Direct Non-AI Voice-to-Text (appends finalized speech into body ONLY) ───
+  const startRecognition = (lang) => {
     const SpeechRecognition =
-      window.SpeechRecognition || window.webkitSpeechRecognition;
+      typeof window !== 'undefined' &&
+      (window.SpeechRecognition || window.webkitSpeechRecognition);
 
     if (!SpeechRecognition) {
-      setVoiceError('Speech recognition is not supported in this browser. Try Chrome or Edge.');
+      setVoiceError('Voice dictation is not supported in this browser.');
       return;
     }
 
+    const safeLang = VALID_MIC_LANGS.includes(lang) ? lang : 'vi-VN';
     const recognition = new SpeechRecognition();
-    recognition.continuous = true;       // Keep listening until manually stopped
-    recognition.interimResults = false;  // Only return final results
-    // Automatically use the browser/OS language (e.g. vi-VN for Vietnamese users)
-    // so speech is captured correctly before passing to the AI formatter
-    recognition.lang = navigator.language || 'vi-VN';
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = safeLang;
 
     recognition.onstart = () => {
+      if (recognitionRef.current !== recognition) return;
       setIsRecording(true);
+      setInterimTranscript('');
     };
 
     recognition.onend = () => {
-      setIsRecording(false);
+      const nextLang = pendingRestartLangRef.current;
+      if (nextLang) {
+        pendingRestartLangRef.current = null;
+        startRecognition(nextLang);
+        return;
+      }
+      if (recognitionRef.current === recognition) {
+        recognitionRef.current = null;
+        setIsRecording(false);
+        setInterimTranscript('');
+      }
     };
 
     recognition.onerror = (event) => {
-      setIsRecording(false);
+      if (recognitionRef.current !== recognition) return;
       if (event.error !== 'aborted') {
+        pendingRestartLangRef.current = null;
+        setIsRecording(false);
+        setInterimTranscript('');
         setVoiceError(`Microphone error: ${event.error}. Please check permissions.`);
       }
     };
 
-    recognition.onresult = async (event) => {
-      // Collect all final transcripts from this session
-      let fullTranscript = '';
-      for (let i = 0; i < event.results.length; i++) {
-        if (event.results[i].isFinal) {
-          fullTranscript += event.results[i][0].transcript + ' ';
+    recognition.onresult = (event) => {
+      if (recognitionRef.current !== recognition) return;
+      let finalChunk = '';
+      let interimChunk = '';
+
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const result = event.results[i];
+        const transcript = result[0]?.transcript || '';
+        if (result.isFinal) {
+          finalChunk += transcript + ' ';
+        } else {
+          interimChunk += transcript;
         }
       }
-      fullTranscript = fullTranscript.trim();
 
-      if (!fullTranscript) return;
+      const trimmedInterim = interimChunk.trim();
+      setInterimTranscript(trimmedInterim);
 
-      // Stop recording and start AI formatting
-      recognition.stop();
-      setIsRecording(false);
-      setIsProcessingVoice(true);
+      // Track real silence accurately using interim speech deltas.
+      // Do NOT overwrite lastSpeechChangeRef when isFinal arrives.
+      if (trimmedInterim && trimmedInterim !== lastInterimRef.current) {
+        const now = Date.now();
+        // Lock in silence duration ONCE when a new utterance begins after a previous final chunk
+        if (
+          hasFinalInSessionRef.current &&
+          pendingPauseMsRef.current === null &&
+          lastSpeechChangeRef.current > 0
+        ) {
+          pendingPauseMsRef.current = now - lastSpeechChangeRef.current;
+        }
+        lastSpeechChangeRef.current = now;
+        lastInterimRef.current = trimmedInterim;
+      }
 
-      try {
-        const { title: aiTitle, formattedText } = await formatSpeechWithAI(fullTranscript);
+      const cleanedFinal = finalChunk.trim();
+      if (cleanedFinal) {
+        if (noteTypeRef.current === 'checklist') {
+          // Checklist mode: format spoken punctuation, split on explicit newlines,
+          // strip leading "- ", and NEVER insert trailing ". " on pauses between items.
+          const formatted = formatDictationTranscript(cleanedFinal, safeLang);
+          const newLines = formatted
+            .split('\n')
+            .map(stripBulletPrefix)
+            .filter(Boolean);
 
-        // Auto-fill the title if the field is currently empty
-        if (!title.trim()) {
-          setTitle(aiTitle);
+          if (newLines.length > 0) {
+            setItems((prev) => {
+              const isOnlyEmptyStarter = prev.length === 1 && prev[0].text.trim() === '';
+              const base = isOnlyEmptyStarter ? [] : prev;
+              const appended = newLines.map((lineText) => ({
+                id: makeItemId(),
+                text: lineText,
+                checked: false,
+              }));
+              return [...base, ...appended];
+            });
+          }
+        } else if (editorRef.current) {
+          const existingHtml = editorRef.current.innerHTML || '';
+          const existingPlain = htmlToPlainLines(existingHtml);
+
+          const pauseMs = pendingPauseMsRef.current;
+          const isNewSessionAppend = isNewSessionAppendRef.current;
+          const isSeparateFinalChunk = hasFinalInSessionRef.current;
+
+          const { prefix, chunk, trimTrailingSpaces } = buildDictationAppend(
+            existingPlain,
+            cleanedFinal,
+            {
+              lang: safeLang,
+              isNewSessionAppend,
+              pauseMs,
+              isSeparateFinalChunk,
+            }
+          );
+
+          if (chunk) {
+            const baseHtml = trimTrailingSpaces
+              ? existingHtml.replace(/(?:&nbsp;|[ \t])+$/g, '')
+              : existingHtml;
+            const formattedHtml = escapeHtml(prefix + chunk).replace(/\n/g, '<br>');
+            const updatedHtml = baseHtml + formattedHtml;
+            editorRef.current.innerHTML = updatedHtml;
+            setText(updatedHtml);
+            hasFinalInSessionRef.current = true;
+          }
         }
 
-        // Append formatted text into the contentEditable editor
-        if (editorRef.current) {
-          // Convert plain-text line breaks to <br> so they render properly in contentEditable
-          const htmlText = formattedText.replace(/\n/g, '<br>');
-          editorRef.current.innerHTML = htmlText;
-          setText(htmlText);
-        }
-      } catch (err) {
-        setVoiceError('AI formatting failed: ' + err.message);
-      } finally {
-        setIsProcessingVoice(false);
+        // Reset consumed per-utterance pause refs (do NOT overwrite lastSpeechChangeRef)
+        pendingPauseMsRef.current = null;
+        isNewSessionAppendRef.current = false;
+        lastInterimRef.current = '';
       }
     };
 
     recognitionRef.current = recognition;
-    recognition.start();
+    try {
+      recognition.start();
+    } catch {
+      recognitionRef.current = null;
+      setIsRecording(false);
+      setInterimTranscript('');
+      setVoiceError('Could not start voice dictation. Please try again.');
+    }
+  };
+
+  const handleVoiceToggle = () => {
+    setVoiceError('');
+
+    if (isRecording) {
+      pendingRestartLangRef.current = null;
+      recognitionRef.current?.stop();
+      setInterimTranscript('');
+      return;
+    }
+
+    const existingPlain = htmlToPlainLines(editorRef.current?.innerHTML || '').trim();
+    isNewSessionAppendRef.current = existingPlain.length > 0;
+    pendingPauseMsRef.current = null;
+    hasFinalInSessionRef.current = false;
+    lastInterimRef.current = '';
+    lastSpeechChangeRef.current = 0;
+    startRecognition(micLang);
+  };
+
+  const handleMicLangChange = (nextLang) => {
+    if (!VALID_MIC_LANGS.includes(nextLang) || nextLang === micLang) return;
+    setVoiceError('');
+    setMicLang(nextLang);
+
+    // If recording is active, cleanly stop & restart with the new language
+    // without clearing or duplicating already-appended body text.
+    if (isRecording && recognitionRef.current) {
+      setInterimTranscript('');
+      pendingRestartLangRef.current = nextLang;
+      recognitionRef.current.stop();
+    }
   };
 
   const color = NOTE_COLORS[colorIndex];
+
+  // Track whether the user has unsaved edits so backdrop clicks never silently discard work
+  const currentItemsKey = JSON.stringify(
+    noteType === 'checklist'
+      ? cleanedChecklistItems.map((it) => ({ text: it.text, checked: Boolean(it.checked) }))
+      : []
+  );
+  const currentTextSanitized = noteType === 'note' ? sanitizeNoteHtml(text) : '';
+  const isDirty =
+    title !== initSnap.title ||
+    colorIndex !== initSnap.colorIndex ||
+    noteType !== initSnap.noteType ||
+    (reminderAt ?? null) !== (initSnap.reminderAt ?? null) ||
+    (noteType === 'checklist'
+      ? currentItemsKey !== initSnap.itemsKey
+      : currentTextSanitized !== initSnap.text);
+
+  const reminderSummary =
+    reminderAt !== null ? formatReminderLabel(reminderAt) : null;
 
   return (
     <AnimatePresence>
@@ -185,14 +678,23 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center"
-        onMouseDown={(e) => {
-          if (e.target === e.currentTarget) setIsMouseDownOnBackdrop(true);
-        }}
-        onMouseUp={(e) => {
-          if (e.target === e.currentTarget && isMouseDownOnBackdrop) {
-            onClose();
+        onPointerDown={(e) => {
+          if (e.target === e.currentTarget) {
+            setIsPointerDownOnBackdrop(true);
+          } else {
+            setIsPointerDownOnBackdrop(false);
           }
-          setIsMouseDownOnBackdrop(false);
+        }}
+        onPointerUp={(e) => {
+          if (e.target === e.currentTarget && isPointerDownOnBackdrop) {
+            if (isDirty || isReminderOpen) {
+              // Never silently discard edits or exit while reminder editor is open
+              setBackdropNudge((n) => n + 1);
+            } else {
+              onClose();
+            }
+          }
+          setIsPointerDownOnBackdrop(false);
         }}
       >
         <motion.div
@@ -204,7 +706,7 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
         >
           {/* Tape strip */}
           <div
-            className="absolute left-1/2 -translate-x-1/2 rounded-sm z-10"
+            className="absolute left-1/2 -translate-x-1/2 rounded-sm z-10 pointer-events-none"
             style={{
               top: -14,
               width: 60,
@@ -215,67 +717,89 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
             }}
           />
 
-          {/* Note body */}
+          {/* Single cohesive pastel modal surface */}
           <div
-            className="relative rounded-lg shadow-2xl overflow-y-auto max-h-[85dvh]"
+            className="relative rounded-xl overflow-y-auto max-h-[85dvh]"
             style={{
               background: color.bg,
-              border: `2px solid ${color.border}50`,
-              boxShadow: `0 20px 60px ${color.border}40, 0 4px 16px rgba(0,0,0,0.15)`,
+              border: `1.5px solid ${color.accent}38`,
+              boxShadow: '0 20px 50px rgba(15, 16, 28, 0.32), 0 6px 16px rgba(15, 16, 28, 0.18)',
             }}
           >
             {/* Header */}
             <div
-              className="flex items-center justify-between px-5 py-3"
+              className="flex items-center justify-between px-4 py-2.5"
               style={{
-                background: `${color.border}20`,
-                borderBottom: `1px solid ${color.border}30`,
+                borderBottom: `1px solid ${color.accent}22`,
               }}
             >
               <div className="flex items-center gap-2">
-                <PenLine size={16} color={color.border} />
+                <PenLine size={16} color={color.accent} />
                 <span
                   className="font-handwriting font-bold text-lg"
-                  style={{ color: color.border }}
+                  style={{ color: color.accent }}
                 >
                   {editNote ? 'Edit Sticky Note' : 'New Sticky Note'}
                 </span>
               </div>
               <motion.button
-                whileHover={{ scale: 1.1, rotate: 90 }}
-                whileTap={{ scale: 0.9 }}
+                whileHover={{ scale: 1.08, rotate: 90 }}
+                whileTap={{ scale: 0.92 }}
                 onClick={onClose}
-                className="rounded-full flex items-center justify-center"
+                aria-label="Close modal"
+                className="rounded-full flex items-center justify-center touch-manipulation"
                 style={{
-                  width: 26,
-                  height: 26,
-                  background: 'rgba(255,255,255,0.6)',
-                  border: `1.5px solid ${color.border}50`,
+                  width: 28,
+                  height: 28,
+                  background: 'rgba(255,255,255,0.72)',
+                  border: `1.5px solid ${color.accent}40`,
                   cursor: 'pointer',
                   transition: 'background 0.2s',
                 }}
               >
-                <X size={13} color={color.border} strokeWidth={2.5} />
+                <X size={14} color={color.accent} strokeWidth={2.5} />
               </motion.button>
             </div>
 
-            {/* Textarea */}
-            <div className="p-5 pb-3">
-              {/* Lined background */}
-              <div
-                className="relative rounded-lg overflow-hidden"
-                style={{ background: 'rgba(255,255,255,0.45)' }}
-              >
-                <div className="absolute inset-0 pointer-events-none z-0">
-                  {[...Array(6)].map((_, i) => (
-                    <div
-                      key={i}
-                      className="absolute left-4 right-4"
-                      style={{ height: 1, top: i * 30 + 42, background: `${color.border}20` }}
-                    />
-                  ))}
+            {/* Editor Section */}
+            <div className="px-4 pt-3.5 pb-2.5">
+              {/* Slim Text | Checklist segmented toggle cleanly centered above editor */}
+              <div className="flex justify-center mb-2.5">
+                <div
+                  role="group"
+                  aria-label="Note type"
+                  className="inline-flex items-center w-full rounded-full p-0.5"
+                  style={{
+                    background: color.track,
+                    border: `1px solid ${color.accent}28`,
+                  }}
+                >
+                  {[
+                    { id: 'note', label: 'Text' },
+                    { id: 'checklist', label: 'Checklist' },
+                  ].map((opt) => {
+                    const active = noteType === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleSwitchType(opt.id)}
+                        aria-pressed={active}
+                        className="flex-1 text-xs font-bold font-['Nunito'] py-1 px-3 rounded-full cursor-pointer border-0 transition-colors touch-manipulation"
+                        style={{
+                          background: active ? color.accent : 'transparent',
+                          color: active ? '#FFFFFF' : color.accent,
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
                 </div>
-                
+              </div>
+
+              {/* Flat open editor area sitting directly on the modal's pastel surface (no nested card) */}
+              <div className="relative">
                 {/* Title Input (min 16px on mobile to prevent iOS Safari auto-zoom) */}
                 <input
                   value={title}
@@ -284,125 +808,284 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
                   placeholder="Note Title..."
                   className="w-full font-handwriting text-base md:text-xl font-bold outline-none bg-transparent relative z-10"
                   style={{
-                    color: '#3d2b1f',
-                    caretColor: color.border,
-                    padding: '8px 14px 4px',
-                    borderBottom: `2px dashed ${color.border}40`,
+                    color: '#2C1E14',
+                    caretColor: color.accent,
+                    padding: '6px 2px 7px',
+                    borderBottom: `1px solid ${color.accent}28`,
                   }}
                 />
 
-                {/* Formatting Toolbar — includes the Mic button */}
-                <div className="flex gap-2 px-3 pt-2 relative z-10 items-center" style={{ borderBottom: `1px solid ${color.border}20`, paddingBottom: 6 }}>
-                  <button
-                    onPointerDown={(e) => handleFormat(e, 'bold')}
-                    className={`p-1 rounded transition-all ${formats.bold ? 'shadow-inner' : 'hover:bg-black/5'}`}
-                    style={{ background: formats.bold ? 'rgba(0,0,0,0.1)' : 'transparent' }}
-                    title="Bold"
-                  >
-                    <Bold size={14} color={color.border} />
-                  </button>
-                  <button
-                    onPointerDown={(e) => handleFormat(e, 'italic')}
-                    className={`p-1 rounded transition-all ${formats.italic ? 'shadow-inner' : 'hover:bg-black/5'}`}
-                    style={{ background: formats.italic ? 'rgba(0,0,0,0.1)' : 'transparent' }}
-                    title="Italic"
-                  >
-                    <Italic size={14} color={color.border} />
-                  </button>
-                  <button
-                    onPointerDown={(e) => handleFormat(e, 'underline')}
-                    className={`p-1 rounded transition-all ${formats.underline ? 'shadow-inner' : 'hover:bg-black/5'}`}
-                    style={{ background: formats.underline ? 'rgba(0,0,0,0.1)' : 'transparent' }}
-                    title="Underline"
-                  >
-                    <Underline size={14} color={color.border} />
-                  </button>
-
-                  {/* Divider */}
-                  <div style={{ width: 1, height: 16, background: `${color.border}30`, margin: '0 4px' }} />
-
-
-                  {/* Voice-to-Text Microphone Button */}
-                  <motion.button
-                    onClick={handleVoiceToggle}
-                    disabled={isProcessingVoice}
-                    whileHover={{ scale: 1.1 }}
-                    whileTap={{ scale: 0.92 }}
-                    title={isRecording ? 'Stop recording' : 'Dictate note with AI'}
-                    className="p-1 rounded-full relative flex items-center justify-center transition-all"
-                    style={{
-                      background: isRecording
-                        ? 'rgba(239,68,68,0.15)'
-                        : isProcessingVoice
-                        ? 'rgba(251,191,36,0.15)'
-                        : 'transparent',
-                      border: isRecording ? '1.5px solid rgba(239,68,68,0.4)' : '1.5px solid transparent',
-                      cursor: isProcessingVoice ? 'wait' : 'pointer',
-                      width: 26,
-                      height: 26,
-                    }}
-                  >
-                    {/* Pulsing red ring when recording */}
-                    {isRecording && (
-                      <motion.span
-                        className="absolute inset-0 rounded-full"
-                        animate={{ scale: [1, 1.6, 1], opacity: [0.6, 0, 0.6] }}
-                        transition={{ duration: 1.2, repeat: Infinity, ease: 'easeInOut' }}
-                        style={{ background: 'rgba(239,68,68,0.35)' }}
-                      />
-                    )}
-
-                    {isProcessingVoice ? (
-                      <motion.span
-                        animate={{ rotate: 360 }}
-                        transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}
-                        style={{ display: 'flex' }}
-                      >
-                        <Loader2 size={14} color="#f59e0b" />
-                      </motion.span>
-                    ) : isRecording ? (
-                      <MicOff size={14} color="#ef4444" />
+                {/* Single balanced toolbar row (never wraps on 320px+ inner width) */}
+                <div
+                  className="flex items-center justify-between gap-2 py-2 relative z-10"
+                  style={{ borderBottom: `1px solid ${color.accent}22` }}
+                >
+                  {/* Left: B I U in Text mode; subtle label in Checklist mode */}
+                  <div className="flex items-center gap-1 min-w-0">
+                    {noteType === 'note' ? (
+                      <>
+                        <button
+                          type="button"
+                          onPointerDown={(e) => handleFormat(e, 'bold')}
+                          className="w-7 h-7 rounded-md flex items-center justify-center transition-colors touch-manipulation cursor-pointer border-0"
+                          style={{
+                            background: formats.bold ? color.track : 'transparent',
+                          }}
+                          title="Bold"
+                          aria-label="Bold"
+                        >
+                          <Bold size={14} color={color.accent} />
+                        </button>
+                        <button
+                          type="button"
+                          onPointerDown={(e) => handleFormat(e, 'italic')}
+                          className="w-7 h-7 rounded-md flex items-center justify-center transition-colors touch-manipulation cursor-pointer border-0"
+                          style={{
+                            background: formats.italic ? color.track : 'transparent',
+                          }}
+                          title="Italic"
+                          aria-label="Italic"
+                        >
+                          <Italic size={14} color={color.accent} />
+                        </button>
+                        <button
+                          type="button"
+                          onPointerDown={(e) => handleFormat(e, 'underline')}
+                          className="w-7 h-7 rounded-md flex items-center justify-center transition-colors touch-manipulation cursor-pointer border-0"
+                          style={{
+                            background: formats.underline ? color.track : 'transparent',
+                          }}
+                          title="Underline"
+                          aria-label="Underline"
+                        >
+                          <Underline size={14} color={color.accent} />
+                        </button>
+                      </>
                     ) : (
-                      <Mic size={14} color={color.border} />
-                    )}
-                  </motion.button>
-
-                  {/* Recording status label */}
-                  <AnimatePresence>
-                    {(isRecording || isProcessingVoice) && (
-                      <motion.span
-                        initial={{ opacity: 0, x: -4 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        exit={{ opacity: 0, x: -4 }}
-                        className="text-xs font-semibold"
-                        style={{ color: isRecording ? '#ef4444' : '#f59e0b' }}
+                      <span
+                        className="text-xs font-semibold font-['Nunito'] px-1"
+                        style={{ color: color.accent }}
                       >
-                        {isRecording ? 'Listening…' : 'AI formatting…'}
-                      </motion.span>
+                        Items
+                      </span>
                     )}
-                  </AnimatePresence>
+                  </div>
+
+                  {/* Right: Mic button paired tightly with compact VI | EN pill */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <motion.button
+                      type="button"
+                      onClick={handleVoiceToggle}
+                      disabled={!speechSupported}
+                      whileHover={speechSupported ? { scale: 1.08 } : undefined}
+                      whileTap={speechSupported ? { scale: 0.92 } : undefined}
+                      title={
+                        !speechSupported
+                          ? 'Voice dictation not supported in this browser'
+                          : isRecording
+                          ? 'Stop recording'
+                          : noteType === 'checklist'
+                          ? 'Dictate checklist items'
+                          : 'Dictate into note body'
+                      }
+                      aria-label={isRecording ? 'Stop recording' : 'Start voice dictation'}
+                      className="rounded-full relative flex items-center justify-center transition-colors touch-manipulation"
+                      style={{
+                        background: isRecording ? 'rgba(220,38,38,0.12)' : color.track,
+                        border: isRecording
+                          ? '1.5px solid rgba(220,38,38,0.5)'
+                          : `1px solid ${color.accent}28`,
+                        cursor: speechSupported ? 'pointer' : 'not-allowed',
+                        opacity: speechSupported ? 1 : 0.45,
+                        width: 28,
+                        height: 28,
+                      }}
+                    >
+                      {isRecording && (
+                        <motion.span
+                          className="absolute inset-0 rounded-full"
+                          animate={{ scale: [1, 1.45, 1], opacity: [0.55, 0, 0.55] }}
+                          transition={{ duration: 1.2, repeat: Infinity, ease: 'easeInOut' }}
+                          style={{ background: 'rgba(220,38,38,0.28)' }}
+                        />
+                      )}
+
+                      {isRecording ? (
+                        <MicOff size={14} color="#B91C1C" />
+                      ) : (
+                        <Mic size={14} color={color.accent} />
+                      )}
+                    </motion.button>
+
+                    <div
+                      role="group"
+                      aria-label="Voice dictation language"
+                      className="inline-flex items-center rounded-full p-0.5 shrink-0"
+                      style={{
+                        background: color.track,
+                        border: `1px solid ${color.accent}28`,
+                      }}
+                    >
+                      {[
+                        { code: 'vi-VN', label: 'VI', title: 'Vietnamese (vi-VN)' },
+                        { code: 'en-US', label: 'EN', title: 'English (en-US)' },
+                      ].map((opt) => {
+                        const active = micLang === opt.code;
+                        return (
+                          <button
+                            key={opt.code}
+                            type="button"
+                            onClick={() => handleMicLangChange(opt.code)}
+                            disabled={!speechSupported}
+                            title={opt.title}
+                            aria-pressed={active}
+                            className="text-xs font-bold font-['Nunito'] px-2 h-6 min-w-[30px] rounded-full border-0 transition-colors touch-manipulation"
+                            style={{
+                              background: active ? color.accent : 'transparent',
+                              color: active ? '#FFFFFF' : color.accent,
+                              opacity: speechSupported ? 1 : 0.45,
+                              cursor: speechSupported ? 'pointer' : 'not-allowed',
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
 
-                {/* Body Textarea (ContentEditable - min 16px on mobile to prevent iOS Safari auto-zoom) */}
-                <div
-                  ref={editorRef}
-                  contentEditable
-                  onInput={handleInput}
-                  onKeyDown={handleKeyDown}
-                  onKeyUp={updateFormats}
-                  onMouseUp={updateFormats}
-                  className="w-full font-handwriting text-base md:text-lg outline-none bg-transparent relative z-10"
-                  style={{
-                    color: '#3d2b1f',
-                    caretColor: color.border,
-                    padding: '12px 14px',
-                    minHeight: 120,
-                    lineHeight: '30px',
-                    wordBreak: 'break-word',
-                  }}
-                  data-placeholder="What's on your mind?..."
-                />
+                {/* Listening status bar (shown only while actively recording so toolbar stays single-row) */}
+                <AnimatePresence>
+                  {isRecording && (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      className="px-3.5 pt-1.5 text-xs font-semibold flex items-center gap-1.5"
+                      style={{ color: '#B91C1C' }}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#B91C1C] animate-pulse" />
+                      Listening…
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Checklist editor OR ContentEditable body (min 16px on mobile to prevent iOS Safari auto-zoom) */}
+                {noteType === 'checklist' ? (
+                  <div
+                    className="py-2.5 px-0.5 min-h-[112px] flex flex-col gap-2 relative z-10"
+                    style={{ borderBottom: `1px solid ${color.accent}22` }}
+                  >
+                    {items.map((item, idx) => (
+                      <div key={item.id} className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleChecklistItemToggle(item.id)}
+                          aria-label={item.checked ? 'Uncheck item' : 'Check item'}
+                          aria-checked={item.checked}
+                          role="checkbox"
+                          className="shrink-0 w-5 h-5 rounded-[5px] flex items-center justify-center cursor-pointer touch-manipulation"
+                          style={{
+                            border: `1.5px solid ${item.checked ? color.accent : `${color.accent}88`}`,
+                            background: item.checked ? color.accent : 'rgba(255,255,255,0.9)',
+                            color: '#FFFFFF',
+                          }}
+                        >
+                          {item.checked && <Check size={12} strokeWidth={3} />}
+                        </button>
+                        <input
+                          ref={(el) => {
+                            if (el) itemInputRefs.current[item.id] = el;
+                            else delete itemInputRefs.current[item.id];
+                          }}
+                          value={item.text}
+                          onChange={(e) => handleChecklistItemChange(item.id, e.target.value)}
+                          onKeyDown={(e) => handleChecklistItemKeyDown(e, idx, item)}
+                          placeholder="Checklist item…"
+                          className="flex-1 min-w-0 font-handwriting text-base md:text-lg bg-transparent outline-none"
+                          style={{
+                            color: item.checked ? '#524943' : '#2C1E14',
+                            textDecoration: item.checked ? 'line-through' : 'none',
+                            caretColor: color.accent,
+                          }}
+                        />
+                        {items.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setItems((prev) => prev.filter((it) => it.id !== item.id))
+                            }
+                            aria-label="Remove item"
+                            className="shrink-0 w-6 h-6 rounded-full flex items-center justify-center bg-transparent border-0 cursor-pointer touch-manipulation"
+                            style={{ color: '#524943' }}
+                          >
+                            <X size={13} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => handleChecklistAddRow(null)}
+                      className="self-start inline-flex items-center gap-1 mt-1 px-2.5 py-1 rounded-full text-xs font-bold font-['Nunito'] cursor-pointer touch-manipulation"
+                      style={{
+                        background: color.track,
+                        border: `1px solid ${color.accent}35`,
+                        color: color.accent,
+                      }}
+                    >
+                      <Plus size={12} strokeWidth={2.5} />
+                      Add item
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    ref={editorRef}
+                    contentEditable
+                    onInput={handleInput}
+                    onCopy={handleEditorCopy}
+                    onCut={handleEditorCut}
+                    onPaste={handleEditorPaste}
+                    onKeyDown={handleKeyDown}
+                    onKeyUp={updateFormats}
+                    onMouseUp={updateFormats}
+                    className="w-full font-handwriting text-base md:text-lg outline-none bg-transparent relative z-10"
+                    style={{
+                      color: '#2C1E14',
+                      caretColor: color.accent,
+                      padding: '10px 2px 12px',
+                      minHeight: 112,
+                      lineHeight: '28px',
+                      wordBreak: 'break-word',
+                      borderBottom: `1px solid ${color.accent}22`,
+                    }}
+                    data-placeholder="What's on your mind?..."
+                  />
+                )}
+
+                {/* Muted live preview for interim speech results */}
+                {isRecording && interimTranscript && (
+                  <p
+                    className="px-3.5 pb-2.5 text-xs italic relative z-10"
+                    style={{ color: '#524943' }}
+                  >
+                    {interimTranscript}…
+                  </p>
+                )}
               </div>
+
+              {/* Brief one-line helper hint when mic is active */}
+              {isRecording && (
+                <p
+                  className="text-xs mt-1.5 px-1"
+                  style={{ color: '#524943' }}
+                >
+                  {micLang === 'vi-VN'
+                    ? 'Nói "dấu phẩy", "dấu chấm", "xuống dòng", "gạch đầu dòng"…'
+                    : 'Say "comma", "period", "new line", "bullet point"…'}
+                </p>
+              )}
 
               {/* Voice error message */}
               <AnimatePresence>
@@ -412,53 +1095,179 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -4 }}
                     className="text-xs mt-1 px-1"
-                    style={{ color: '#ef4444' }}
+                    style={{ color: '#B91C1C' }}
                   >
                     ⚠ {voiceError}
                   </motion.p>
                 )}
               </AnimatePresence>
 
-              {/* Character count */}
-              <div className="flex justify-end items-center mt-1">
-                <p
-                  className="text-right text-xs"
-                  style={{ color: `${color.border}80` }}
-                >
-                  {text.replace(/<[^>]*>/g, '').length}/200
-                </p>
+              {/* Character count (text mode) or item count (checklist mode) */}
+              <div className="flex justify-end items-center mt-1.5">
+                {noteType === 'checklist' ? (
+                  <p className="text-right text-xs font-semibold tabular-nums" style={{ color: '#524943' }}>
+                    {cleanedChecklistItems.filter((it) => it.checked).length}/{cleanedChecklistItems.length} checked
+                  </p>
+                ) : (
+                  <p
+                    className="text-right text-xs font-semibold tabular-nums"
+                    style={{
+                      color:
+                        text.replace(/<[^>]*>/g, '').length > MAX_BODY_CHARS
+                          ? '#B91C1C'
+                          : '#524943',
+                    }}
+                  >
+                    {text.replace(/<[^>]*>/g, '').length}/{MAX_BODY_CHARS}
+                  </p>
+                )}
               </div>
             </div>
 
+            {/* Collapsible Reminder section (flat on modal pastel surface — NO nested card) */}
+            <div
+              className="px-4 py-2.5"
+              style={{ borderTop: `1px solid ${color.accent}22` }}
+            >
+              {!isReminderOpen ? (
+                reminderAt === null ? (
+                  <button
+                    type="button"
+                    onClick={() => setIsReminderOpen(true)}
+                    className="w-full flex items-center gap-1.5 text-xs font-bold font-['Nunito'] bg-transparent border-0 p-0 cursor-pointer touch-manipulation"
+                    style={{ color: color.accent }}
+                  >
+                    <Bell size={13} />
+                    Add reminder
+                  </button>
+                ) : (
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="inline-flex items-center gap-1.5 text-xs font-bold font-['Nunito'] min-w-0 truncate"
+                      style={{ color: color.accent }}
+                    >
+                      <Bell size={13} className="shrink-0" />
+                      <span className="truncate">{reminderSummary?.fullLabel}</span>
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setIsReminderOpen(true)}
+                        className="text-xs font-bold font-['Nunito'] bg-transparent border-0 p-0 cursor-pointer touch-manipulation underline"
+                        style={{ color: color.accent }}
+                      >
+                        Change
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReminderAt(null)}
+                        aria-label="Clear reminder"
+                        title="Clear reminder"
+                        className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-transparent border-0 cursor-pointer touch-manipulation"
+                        style={{ color: '#524943' }}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  </div>
+                )
+              ) : (
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span
+                      className="inline-flex items-center gap-1.5 text-xs font-bold font-['Nunito']"
+                      style={{ color: color.accent }}
+                    >
+                      <Bell size={13} />
+                      Reminder
+                    </span>
+                    {reminderAt !== null && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReminderAt(null);
+                          setIsReminderOpen(false);
+                        }}
+                        className="inline-flex items-center gap-0.5 text-xs font-semibold font-['Nunito'] bg-transparent border-0 cursor-pointer touch-manipulation"
+                        style={{ color: '#524943' }}
+                        aria-label="Clear reminder"
+                      >
+                        <X size={13} />
+                        Clear
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Single-row 4-column quick presets */}
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {REMINDER_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          setReminderAt(getPresetReminderEpoch(preset.id));
+                          setIsReminderOpen(false);
+                        }}
+                        className="text-xs font-semibold font-['Nunito'] px-1 py-1.5 rounded-full cursor-pointer touch-manipulation transition-colors text-center whitespace-nowrap"
+                        style={{
+                          background: color.track,
+                          border: `1px solid ${color.accent}30`,
+                          color: color.accent,
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Custom inline note-color-matched date & time picker */}
+                  <InlineDateTimePicker
+                    value={reminderAt}
+                    color={color}
+                    onDone={(epochMs) => {
+                      setReminderAt(epochMs);
+                      setIsReminderOpen(false);
+                    }}
+                    onCancel={() => setIsReminderOpen(false)}
+                  />
+                </div>
+              )}
+            </div>
+
             {/* Color picker */}
-            <div className="px-5 pb-4">
-              <div className="flex items-center gap-2 mb-3">
-                <Palette size={14} color={color.border} />
-                <span className="text-xs font-semibold" style={{ color: color.border }}>Note color</span>
+            <div className="px-4 py-2.5" style={{ borderTop: `1px solid ${color.accent}22` }}>
+              <div className="flex items-center gap-1.5 mb-2.5">
+                <Palette size={14} color={color.accent} />
+                <span className="text-xs font-bold font-['Nunito']" style={{ color: color.accent }}>
+                  Note color
+                </span>
               </div>
               <div className="flex gap-2 flex-wrap">
                 {NOTE_COLORS.map((c, i) => (
                   <motion.button
                     key={i}
-                    whileHover={{ scale: 1.15 }}
-                    whileTap={{ scale: 0.9 }}
+                    type="button"
+                    whileHover={{ scale: 1.12 }}
+                    whileTap={{ scale: 0.92 }}
                     onClick={() => setColorIndex(i)}
-                    className="rounded-full flex items-center justify-center"
+                    className="rounded-full flex items-center justify-center touch-manipulation"
                     style={{
                       width: 26,
                       height: 26,
                       background: c.bg,
-                      border: `2px solid ${i === colorIndex ? c.border : c.border + '50'}`,
+                      border: `2px solid ${i === colorIndex ? c.accent : `${c.accent}55`}`,
                       cursor: 'pointer',
-                      boxShadow: i === colorIndex ? `0 0 0 2px ${c.border}40` : 'none',
+                      boxShadow: i === colorIndex ? `0 0 0 2px ${c.track}` : 'none',
                       transition: 'all 0.15s',
                     }}
                     title={c.label}
+                    aria-label={`Set note color to ${c.label}`}
+                    aria-pressed={i === colorIndex}
                   >
                     {i === colorIndex && (
                       <div
                         className="rounded-full"
-                        style={{ width: 10, height: 10, background: c.border }}
+                        style={{ width: 10, height: 10, background: c.accent }}
                       />
                     )}
                   </motion.button>
@@ -466,54 +1275,59 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
               </div>
             </div>
 
-            {/* Actions */}
-            <div
-              className="flex gap-3 px-5 py-4"
+            {/* Actions (same cohesive pastel surface, subtle gentle nudge on blocked backdrop click) */}
+            <motion.div
+              key={backdropNudge}
+              initial={false}
+              animate={backdropNudge > 0 ? { x: [0, -5, 5, -3, 3, 0] } : { x: 0 }}
+              transition={{ duration: 0.32 }}
+              className="flex gap-2.5 px-4 pt-2.5 pb-2"
               style={{
-                background: `${color.border}12`,
-                borderTop: `1px solid ${color.border}20`,
+                borderTop: `1px solid ${color.accent}22`,
               }}
             >
               <motion.button
+                type="button"
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.97 }}
                 onClick={onClose}
-                className="flex-1 rounded-lg py-2 text-sm font-semibold"
+                className="flex-1 rounded-lg py-2 text-sm font-semibold font-['Nunito'] touch-manipulation"
                 style={{
-                  background: 'rgba(255,255,255,0.6)',
-                  border: `1.5px solid ${color.border}40`,
-                  color: '#6b5945',
+                  background: 'rgba(255,255,255,0.68)',
+                  border: `1.5px solid ${color.accent}38`,
+                  color: '#4A3B32',
                   cursor: 'pointer',
                 }}
               >
                 Cancel
               </motion.button>
               <motion.button
-                whileHover={{ scale: 1.02, boxShadow: `0 4px 16px ${color.border}50` }}
-                whileTap={{ scale: 0.97 }}
+                type="button"
+                whileHover={canSubmit ? { scale: 1.02 } : undefined}
+                whileTap={canSubmit ? { scale: 0.97 } : undefined}
                 onClick={handleSubmit}
-                disabled={!text.replace(/<[^>]*>/g, '').trim() && !title.trim()}
-                className="flex-1 rounded-lg py-2 text-sm font-bold"
+                disabled={!canSubmit}
+                className="flex-1 rounded-lg py-2 text-sm font-bold font-['Nunito'] touch-manipulation"
                 style={{
-                  background: (text.replace(/<[^>]*>/g, '').trim() || title.trim())
-                    ? `linear-gradient(135deg, ${color.border} 0%, ${color.border}cc 100%)`
-                    : `${color.border}40`,
-                  color: (text.replace(/<[^>]*>/g, '').trim() || title.trim()) ? 'white' : `${color.border}80`,
-                  cursor: (text.replace(/<[^>]*>/g, '').trim() || title.trim()) ? 'pointer' : 'default',
+                  background: canSubmit ? color.accent : color.track,
+                  color: canSubmit ? '#FFFFFF' : '#524943',
+                  cursor: canSubmit ? 'pointer' : 'not-allowed',
                   border: 'none',
-                  transition: 'all 0.2s',
+                  transition: 'background-color 0.2s, color 0.2s',
                 }}
               >
                 {editNote ? '📝 Save Changes' : '📌 Pin to Board'}
               </motion.button>
-            </div>
+            </motion.div>
 
-            {/* Keyboard hint */}
+            {/* Dynamic OS shortcut & readable footer hint */}
             <p
-              className="text-center text-xs pb-2"
-              style={{ color: `${color.border}60` }}
+              className="text-center text-xs font-medium pb-2.5 px-4"
+              style={{
+                color: '#524943',
+              }}
             >
-              ⌘ + Enter to add • 🎤 Mic for voice dictation
+              {IS_MAC ? '⌘ + Enter' : 'Ctrl + Enter'} {editNote ? 'to save' : 'to add'} • 🎤 Mic for voice dictation
             </p>
           </div>
         </motion.div>

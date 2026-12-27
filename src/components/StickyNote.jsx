@@ -1,7 +1,9 @@
-import { motion, useMotionValue, animate } from 'framer-motion';
+import { motion, useMotionValue, animate, Reorder, useDragControls } from 'framer-motion';
 import { useState, useRef, useEffect } from 'react';
-import { X, Check, Archive, Pencil } from 'lucide-react';
+import { X, Check, Archive, Pencil, GripVertical, Clock } from 'lucide-react';
 import { playCrinkle, playPop, playScribble } from '../utils/audio';
+import { renderCleanNoteHtml, writeCleanSelectionToClipboard } from '../utils/sanitizeNoteHtml';
+import { formatReminderLabel } from '../utils/reminderUtils';
 
 const BOARD_MAX_X = 2500 - 162;
 const BOARD_MAX_Y = 1500 - 168;
@@ -9,6 +11,7 @@ const DRAG_THRESHOLD_PX = 6;
 const DOUBLE_TAP_MS = 320;
 const DOUBLE_TAP_DIST_PX = 20;
 const EDIT_COOLDOWN_MS = 350;
+const DESKTOP_CHECKLIST_PREVIEW = 5;
 
 const NOTE_COLORS = [
   { bg: '#fef3c7', border: '#f59e0b', shadow: 'rgba(245,158,11,0.28)' },
@@ -21,9 +24,11 @@ const NOTE_COLORS = [
   { bg: '#e0f2fe', border: '#38bdf8', shadow: 'rgba(56,189,248,0.28)' },
 ];
 
-export default function StickyNote({ note, boardScale = 1, isMobile = false, onDelete, onToggleDone, onPositionChange, onInteract, onArchive, onEditRequest }) {
+export default function StickyNote({ note, boardScale = 1, isMobile = false, onDelete, onToggleDone, onToggleChecklistItem, onPositionChange, onInteract, onArchive, onEditRequest, onMobileDragEnd }) {
   const color = NOTE_COLORS[note.colorIndex % NOTE_COLORS.length];
+  const dragControls = useDragControls();
   const [isDragging, setIsDragging] = useState(false);
+  const [isMobileReordering, setIsMobileReordering] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
   const lastTapRef = useRef({ noteId: null, time: 0, x: 0, y: 0 });
   const lastEditOpenRef = useRef(0);
@@ -36,7 +41,7 @@ export default function StickyNote({ note, boardScale = 1, isMobile = false, onD
   const x = useMotionValue(note.x);
   const y = useMotionValue(note.y);
 
-  // Sync external position changes (e.g., Auto-Organize or Firestore updates) when not dragging
+  // Sync external position changes (e.g., Firestore updates) when not dragging
   useEffect(() => {
     if (isPointerDownRef.current) return;
     if (Math.abs(x.get() - note.x) < 0.5 && Math.abs(y.get() - note.y) < 0.5) return;
@@ -172,70 +177,211 @@ export default function StickyNote({ note, boardScale = 1, isMobile = false, onD
   };
 
   const BTN_SIZE = 20; // visual size; click area via padding
+  const trimmedTitle = (note.title || '').trim();
+  const hasTitle = Boolean(trimmedTitle || isAi);
+  const isChecklist = note.type === 'checklist' && Array.isArray(note.items);
+  const checklistItems = isChecklist ? note.items : [];
+  const checkedCount = checklistItems.filter((it) => it.checked).length;
+  const mutedTextColor = isAi ? '#0F625B' : '#5C544E';
+  const bodyTextColor = isAi ? '#115e59' : '#2C1E14';
+  const hasActiveReminder =
+    !note.done && typeof note.reminderAt === 'number' && Number.isFinite(note.reminderAt);
+  const reminderInfo = hasActiveReminder ? formatReminderLabel(note.reminderAt) : null;
 
-  // Mobile (< 768px): clean scrollable list card (never modifies saved x, y coords)
+  const renderReminderBadge = () => {
+    if (!reminderInfo) return null;
+    return (
+      <span
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        title={`Reminder: ${reminderInfo.fullLabel}`}
+        className="inline-flex items-center gap-1 text-xs font-bold font-['Nunito'] px-1.5 py-0.5 rounded-full tabular-nums select-none mb-1.5 self-start"
+        style={{
+          color: reminderInfo.isOverdue ? '#991B1B' : mutedTextColor,
+          background: reminderInfo.isOverdue ? '#FEF2F2' : 'rgba(255,255,255,0.72)',
+          border: reminderInfo.isOverdue ? '1px solid rgba(153, 27, 27, 0.28)' : `1px solid ${noteStyle.border}45`,
+        }}
+      >
+        <Clock size={11} strokeWidth={2.5} />
+        {reminderInfo.label}
+      </span>
+    );
+  };
+
+  const renderChecklist = (maxItems = null) => {
+    const visibleItems = maxItems ? checklistItems.slice(0, maxItems) : checklistItems;
+    const remaining = maxItems ? Math.max(0, checklistItems.length - maxItems) : 0;
+
+    return (
+      <div className="flex flex-col gap-1.5 w-full" style={{ position: 'relative', zIndex: 2 }}>
+        {visibleItems.map((item) => (
+          <div
+            key={item.id}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onToggleChecklistItem) onToggleChecklistItem(note.id, item.id);
+              playScribble();
+            }}
+            onDoubleClick={(e) => e.stopPropagation()}
+            role="checkbox"
+            aria-checked={Boolean(item.checked)}
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                if (onToggleChecklistItem) onToggleChecklistItem(note.id, item.id);
+                playScribble();
+              }
+            }}
+            className="flex items-start gap-2 cursor-pointer touch-manipulation select-none"
+          >
+            <span
+              className="mt-0.5 shrink-0 flex items-center justify-center rounded-[4px]"
+              style={{
+                width: isMobile ? 18 : 15,
+                height: isMobile ? 18 : 15,
+                border: `1.5px solid ${item.checked ? mutedTextColor : noteStyle.border}`,
+                background: item.checked ? mutedTextColor : 'rgba(255,255,255,0.85)',
+                color: '#FFFFFF',
+              }}
+            >
+              {item.checked && <Check size={isMobile ? 12 : 10} strokeWidth={3} />}
+            </span>
+            <span
+              className={`font-['Patrick_Hand'] leading-snug break-words ${isMobile ? 'text-[16.5px]' : 'text-[15.5px]'}`}
+              style={{
+                color: item.checked ? mutedTextColor : bodyTextColor,
+                textDecoration: item.checked ? 'line-through' : 'none',
+              }}
+            >
+              {item.text}
+            </span>
+          </div>
+        ))}
+        {remaining > 0 && (
+          <span
+            className="text-xs font-semibold font-['Nunito'] pt-0.5"
+            style={{ color: mutedTextColor }}
+          >
+            +{remaining} more
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  // Mobile (< 768px): Reorder.Item with dedicated ⋮⋮ grip handle (never modifies desktop x, y coords)
   if (isMobile) {
     return (
-      <motion.div
-        layout
+      <Reorder.Item
+        value={note.id}
+        dragListener={false}
+        dragControls={dragControls}
+        onDragStart={() => setIsMobileReordering(true)}
+        onDragEnd={() => {
+          setIsMobileReordering(false);
+          if (onMobileDragEnd) onMobileDragEnd();
+        }}
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.94 }}
         transition={{ duration: 0.18, ease: 'easeOut' }}
-        className="relative w-full rounded-xl overflow-hidden touch-manipulation"
+        className="relative w-full rounded-xl overflow-hidden list-none touch-manipulation"
         style={{
           background: noteStyle.bg,
           border: `1.5px solid ${noteStyle.border}66`,
-          boxShadow: isAi
-            ? `0 4px 16px ${noteStyle.shadow}`
-            : `0 4px 12px rgba(45, 30, 18, 0.1), inset 0 1px 0 rgba(255,255,255,0.85)`,
+          boxShadow: isMobileReordering
+            ? '0 12px 28px rgba(10, 11, 20, 0.24), 0 4px 10px rgba(10, 11, 20, 0.14)'
+            : '0 4px 12px rgba(45, 30, 18, 0.1), inset 0 1px 0 rgba(255,255,255,0.85)',
+          zIndex: isMobileReordering ? 50 : 1,
         }}
       >
-        <div
-          onClick={handleCardClick}
-          onDoubleClick={handleDoubleClick}
-          className="px-4 pt-3.5 pb-2 cursor-pointer touch-manipulation"
-        >
-          {(note.title || isAi) && (
-            <div
-              className="font-['Patrick_Hand'] font-bold text-[19px] leading-snug mb-1"
-              style={{
-                color: isAi ? '#0f766e' : '#2C1E14',
-                borderBottom: `1px dashed ${noteStyle.border}45`,
-                paddingBottom: 4,
-              }}
-            >
-              {note.title || (isAi && '✨ Stranger')}
-            </div>
-          )}
-          <div
-            dangerouslySetInnerHTML={{
-              __html: (new RegExp('<[a-z][\\s\\S]*>', 'i').test(note.text || ''))
-                ? (note.text || '')
-                : (note.text || '')
-                    .replace(/</g, '&lt;').replace(/>/g, '&gt;')
-                    .replace(/\n/g, '<br/>')
-                    .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
-                    .replace(/\*(.*?)\*/g, '<i>$1</i>')
-                    .replace(/__(.*?)__/g, '<u>$1</u>'),
+        <div className="flex items-start">
+          {/* Dedicated drag-reorder grip handle: touch-action: none + stopPropagation strictly here */}
+          <button
+            type="button"
+            aria-label="Drag to reorder note"
+            title="Drag to reorder"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              dragControls.start(e);
             }}
-            className="font-['Patrick_Hand'] text-[17px] leading-relaxed break-words whitespace-pre-wrap"
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
             style={{
-              color: isAi ? '#115e59' : '#342419',
-              textDecoration: note.done ? 'line-through' : 'none',
-              opacity: note.done ? 0.52 : 1,
+              touchAction: 'none',
+              color: mutedTextColor,
             }}
-          />
+            className="w-9 min-h-[44px] self-stretch shrink-0 flex items-center justify-center bg-transparent border-0 cursor-grab active:cursor-grabbing select-none p-0"
+          >
+            <GripVertical size={17} />
+          </button>
+
+          {/* Note body: scrolls list naturally; clean double-tap opens edit mode */}
+          <div
+            onClick={handleCardClick}
+            onDoubleClick={handleDoubleClick}
+            className="flex-1 min-w-0 pr-4 pl-0.5 pt-3.5 pb-2 cursor-pointer touch-manipulation"
+          >
+            {hasTitle && (
+              <div
+                className="font-['Patrick_Hand'] font-bold text-[19px] leading-snug mb-1.5"
+                style={{
+                  color: isAi ? '#0f766e' : '#2C1E14',
+                  borderBottom: `1px dashed ${noteStyle.border}45`,
+                  paddingBottom: 4,
+                }}
+              >
+                {trimmedTitle || (isAi && '✨ Stranger')}
+              </div>
+            )}
+
+            {renderReminderBadge()}
+
+            {isChecklist ? (
+              renderChecklist(null)
+            ) : (
+              <div
+                onCopy={writeCleanSelectionToClipboard}
+                dangerouslySetInnerHTML={{
+                  __html: renderCleanNoteHtml(note.text),
+                }}
+                className="font-['Patrick_Hand'] text-[17px] leading-relaxed break-words whitespace-pre-wrap"
+                style={{
+                  color: isAi ? '#115e59' : '#342419',
+                  textDecoration: note.done ? 'line-through' : 'none',
+                  opacity: note.done ? 0.52 : 1,
+                }}
+              />
+            )}
+          </div>
         </div>
 
-        <div className="flex items-center justify-between px-4 pb-2.5 pt-1">
-          <span
-            className="text-xs font-semibold font-['Nunito']"
-            style={{ color: isAi ? '#0F625B' : '#5C544E' }}
-          >
-            {note.date}
-            {note.done ? ' · Done ✓' : ''}
-          </span>
+        <div className="flex items-center justify-between pl-9 pr-4 pb-2.5 pt-1">
+          <div className="flex items-center gap-2">
+            <span
+              className="text-xs font-semibold font-['Nunito']"
+              style={{ color: mutedTextColor }}
+            >
+              {note.date}
+              {note.done ? ' · Done ✓' : ''}
+            </span>
+            {isChecklist && checklistItems.length > 0 && (
+              <span
+                className="text-xs font-bold font-['Nunito'] px-1.5 py-0.5 rounded-full tabular-nums"
+                style={{
+                  color: mutedTextColor,
+                  background: 'rgba(255,255,255,0.68)',
+                  border: `1px solid ${noteStyle.border}45`,
+                }}
+              >
+                {checkedCount}/{checklistItems.length}
+              </span>
+            )}
+          </div>
 
           <div className="flex items-center gap-1.5">
             {note.done && (
@@ -294,7 +440,7 @@ export default function StickyNote({ note, boardScale = 1, isMobile = false, onD
             </button>
           </div>
         </div>
-      </motion.div>
+      </Reorder.Item>
     );
   }
 
@@ -397,7 +543,7 @@ export default function StickyNote({ note, boardScale = 1, isMobile = false, onD
         ))}
 
         {/* Title Header (click bubbles once to paper body handler) */}
-        {(note.title || isAi) && (
+        {hasTitle && (
           <div
             style={{
               fontFamily: "'Patrick Hand', cursive",
@@ -411,39 +557,41 @@ export default function StickyNote({ note, boardScale = 1, isMobile = false, onD
               wordBreak: 'break-word',
             }}
           >
-            {note.title || (isAi && "✨ Stranger")}
+            {trimmedTitle || (isAi && "✨ Stranger")}
           </div>
         )}
 
-        {/* Text content (click bubbles once to paper body handler) */}
-        <div
-          dangerouslySetInnerHTML={{
-            __html: (new RegExp('<[a-z][\\s\\S]*>', 'i').test(note.text || '')) 
-              ? (note.text || '') 
-              : (note.text || '') 
-                  .replace(/</g, '&lt;').replace(/>/g, '&gt;')
-                  .replace(/\n/g, '<br/>')
-                  .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
-                  .replace(/\*(.*?)\*/g, '<i>$1</i>')
-                  .replace(/__(.*?)__/g, '<u>$1</u>')
-          }}
-          style={{
-            fontFamily: "'Patrick Hand', cursive",
-            fontSize: 16.5,
-            lineHeight: 1.5,
-            color: isAi ? '#115e59' : '#342419',
-            margin: 0,
-            flex: 1,
-            wordBreak: 'break-word',
-            whiteSpace: 'pre-wrap',
-            textDecoration: note.done ? 'line-through' : 'none',
-            opacity: note.done ? 0.5 : 1,
-            transition: 'opacity 0.28s ease',
-            paddingBottom: 12,
-            position: 'relative',
-            zIndex: 1,
-          }}
-        />
+        {renderReminderBadge()}
+
+        {/* Checklist or Text content (click bubbles once to paper body handler) */}
+        {isChecklist ? (
+          <div style={{ flex: 1, paddingBottom: 10 }}>
+            {renderChecklist(DESKTOP_CHECKLIST_PREVIEW)}
+          </div>
+        ) : (
+          <div
+            onCopy={writeCleanSelectionToClipboard}
+            dangerouslySetInnerHTML={{
+              __html: renderCleanNoteHtml(note.text),
+            }}
+            style={{
+              fontFamily: "'Patrick Hand', cursive",
+              fontSize: 16.5,
+              lineHeight: 1.5,
+              color: isAi ? '#115e59' : '#342419',
+              margin: 0,
+              flex: 1,
+              wordBreak: 'break-word',
+              whiteSpace: 'pre-wrap',
+              textDecoration: note.done ? 'line-through' : 'none',
+              opacity: note.done ? 0.5 : 1,
+              transition: 'opacity 0.28s ease',
+              paddingBottom: 12,
+              position: 'relative',
+              zIndex: 1,
+            }}
+          />
+        )}
 
         {/* Footer row */}
         <div
@@ -452,16 +600,36 @@ export default function StickyNote({ note, boardScale = 1, isMobile = false, onD
             position: 'relative', zIndex: 1,
           }}
         >
-          <span
-            style={{
-              fontSize: 12,
-              fontWeight: 600,
-              color: isAi ? '#0F625B' : '#5C544E',
-              fontFamily: 'Nunito, sans-serif',
-            }}
-          >
-            {note.date}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span
+              style={{
+                fontSize: 12,
+                fontWeight: 600,
+                color: mutedTextColor,
+                fontFamily: 'Nunito, sans-serif',
+              }}
+            >
+              {note.date}
+            </span>
+            {isChecklist && checklistItems.length > 0 && (
+              <span
+                style={{
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: mutedTextColor,
+                  background: 'rgba(255,255,255,0.68)',
+                  border: `1px solid ${noteStyle.border}45`,
+                  borderRadius: 999,
+                  padding: '0px 6px',
+                  lineHeight: '16px',
+                  fontFamily: 'Nunito, sans-serif',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {checkedCount}/{checklistItems.length}
+              </span>
+            )}
+          </div>
 
           <div style={{ display: 'flex', gap: 4 }}>
             {/* Archive button only shown when notes are Done */}

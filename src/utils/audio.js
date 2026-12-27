@@ -431,3 +431,35 @@ export function playMoodSound(mood) {
   else if (mood === 'cloudy') playWindSwoosh();
   // rainy is handled by the continuous rain sound toggle
 }
+
+// Soft, brief cozy reminder chime synthesized via Web Audio API.
+// Fails silently if audio playback is blocked by browser autoplay rules.
+export function playReminderChime() {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    const now = ctx.currentTime;
+    const notes = [
+      { freq: 659.25, start: 0, dur: 0.42 },     // E5
+      { freq: 880.0, start: 0.16, dur: 0.6 },   // A5
+    ];
+    for (const n of notes) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(n.freq, now + n.start);
+      gain.gain.setValueAtTime(0.0001, now + n.start);
+      gain.gain.linearRampToValueAtTime(0.14, now + n.start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + n.start);
+      osc.stop(now + n.start + n.dur + 0.02);
+    }
+  } catch {
+    // Silently ignore autoplay / Web Audio restrictions
+  }
+}

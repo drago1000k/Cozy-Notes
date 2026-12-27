@@ -5,16 +5,15 @@
   # 🦊 Cozy Notes — Lofi To-Do & Productivity Board
 
   <p align="center">
-    <strong>A peaceful, aesthetic productivity sanctuary featuring draggable pastel sticky notes, ambient lofi radio, Pomodoro focus timer, an interactive fox companion, and Gemini AI-powered voice dictation & note organization.</strong>
+    <strong>A peaceful, aesthetic productivity sanctuary featuring draggable pastel sticky notes, checklist notes, reminders & alarms, direct VI/EN voice dictation, ambient lofi radio, a Pomodoro laptop timer, and an interactive fox companion.</strong>
   </p>
 
   <p align="center">
     <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white" alt="React 19" /></a>
-    <a href="https://vite.dev/"><img src="https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white" alt="Vite" /></a>
+    <a href="https://vite.dev/"><img src="https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white" alt="Vite 8" /></a>
     <a href="https://tailwindcss.com/"><img src="https://img.shields.io/badge/Tailwind_CSS-v4-38B2AC?logo=tailwind-css&logoColor=white" alt="Tailwind CSS v4" /></a>
-    <a href="https://www.framer.com/motion/"><img src="https://img.shields.io/badge/Framer_Motion-12-0055FF?logo=framer&logoColor=white" alt="Framer Motion" /></a>
+    <a href="https://www.framer.com/motion/"><img src="https://img.shields.io/badge/Framer_Motion-12-0055FF?logo=framer&logoColor=white" alt="Framer Motion 12" /></a>
     <a href="https://firebase.google.com/"><img src="https://img.shields.io/badge/Firebase-Auth_%26_Firestore-FFCA28?logo=firebase&logoColor=black" alt="Firebase" /></a>
-    <a href="https://ai.google.dev/"><img src="https://img.shields.io/badge/Google_Gemini-3.8_Flash-8E75B2?logo=google-gemini&logoColor=white" alt="Google Gemini" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License" /></a>
   </p>
 
@@ -24,65 +23,58 @@
 
 ## 📖 Overview
 
-**Cozy Notes** reimagines task management by replacing cold, clinical lists with a warm, tactile desktop experience. Set against a soothing study room with a wood-framed corkboard, gentle rain, steaming coffee, and an attentive fox mascot, Cozy Notes helps you enter a calm flow state while staying organized.
+**Cozy Notes** reimagines task management by replacing cold, clinical lists with a warm, tactile desktop experience. Set against a cozy study room with a walnut-framed paperboard, warm wooden desk, steaming paw-print mug, vintage lofi radio, and an attentive fox mascot, Cozy Notes helps you stay calm, focused, and organized — with **no external AI API keys required**.
 
-Underneath its handcrafted aesthetic lies a modern, full-stack architecture powered by **React 19**, **Vite**, **Tailwind CSS v4**, **Framer Motion**, real-time **Firebase Firestore synchronization**, and **Google Gemini 3.8 Flash** AI capabilities.
+Underneath its handcrafted aesthetic lies a modern stack powered by **React 19**, **Vite 8**, **Tailwind CSS v4**, **Framer Motion 12**, real-time **Firebase Auth & Cloud Firestore** synchronization (with hydration and data-loss safety guards), and native browser **Web Speech** & **Web Audio** APIs.
 
 ---
 
-## ✨ Features at a Glance
+## ✨ Features
 
-### 📌 Interactive Sticky Note Canvas
-- **Freeform Drag & Drop:** Move, arrange, and stack notes freely with realistic depth and smooth motion physics.
-- **8 Curated Pastel Colors:** Amber, Pink, Mint, Sky, Lavender, Rose, Yellow, and Cyan palettes with matching borders.
-- **Rich Text WYSIWYG Editing:** Format your thoughts with bold, italics, underlines, and lists.
-- **Task Completion Celebration:** Check off notes to trigger cheerful confetti bursts, audio feedback, and celebratory mascot animations.
-- **Canvas Zoom & Pan:** Native momentum panning, interactive zoom controls (Zoom in, Zoom out, Reset 100%), and completion progress meter.
+### 📌 Interactive Sticky Note Canvas (Desktop & Mobile)
+- **Crisp Zoom-Sharp Desktop Board (`2500×1500`):** Powered by CSS `zoom` so fonts stay vector-sharp at every zoom level (`40%`–`200%`), paired with subtle thin scrollbars and a bottom-right horizontal zoom pill.
+- **Silky 60fps Drag & Drop:** GPU-composited pointer-capture dragging that tracks the cursor 1:1 at any zoom level and commits final rounded coordinates once on release.
+- **Double-Click / Double-Tap to Edit:** Unified tap detector prevents accidental single-click edits on both desktop and mobile.
+- **8 Accessible Pastel Palettes:** Amber, Pink, Mint, Sky, Lavender, Rose, Yellow, and Cyan — each paired with a high-contrast darker accent (`≥ 4.5:1` WCAG AA) for modal toggles, buttons, and timestamps.
+- **Clean Rich-Text Copy/Cut/Paste:** Built-in `DOMParser` HTML sanitizer (`sanitizeNoteHtml.js`) preserves **B / I / U** and line breaks while stripping inline `background-color`, `color`, `font-family`, `class`, and unsafe tags across pastes and legacy notes.
+- **Mobile List & Drag-to-Reorder (`< 768px`):** Displays notes in a clean vertically scrollable list ordered by `mobileOrder` with a dedicated `⋮⋮` grip handle — without altering desktop `x, y` coordinates.
 
-### 🤖 Google Gemini AI Superpowers
-- **🎙️ Smart Voice-to-Text Dictation:** Speak your thoughts naturally via the Web Speech API. Gemini AI cleans up grammar, adds punctuation, infers a concise title, and preserves your exact language (supports English, Vietnamese, etc.).
-- **✨ Context-Aware Auto-Organize:** One-click semantic sorting that analyzes all active sticky notes, categorizes them into logical clusters (Work, Personal, Ideas, Shopping, etc.), applies harmonious color groupings, and rearranges them across the canvas without overlap.
-- **🎯 Dynamic Smart Placement:** When Auto-Organize is active, newly created notes automatically fly to their appropriate semantic cluster on the whiteboard.
+### ✅ Backward-Compatible Checklist Notes
+- **Seamless Text ↔ Checklist Toggle:** Convert plain text lines into checklist items (stripping leading `- `, `* `, or `• `) and back into `- item` lines without losing content.
+- **Keyboard Ergonomics:** Press `Enter` to add and focus a new row below; press `Backspace` on an empty row to remove it and focus the previous row.
+- **Card Checkboxes & Progress Chip:** Toggle individual items directly on cards (independent of card-level Done status), with a compact `checked/total` badge and a 5-item desktop preview (`+N more`).
+- **Clean Empty Titles:** Blank titles collapse automatically so there is no awkward empty space at the top of a card.
 
-### 🦊 Interactive Fox Mascot
-- Lives on your desk with animated eyes, fluffy tail, and reactive states:
-  - **Idle:** Gently blinks and keeps you company.
-  - **Working:** Types along with you while you compose notes.
-  - **Celebrating:** Throws hearts, confetti, and celebratory sparkles when you finish a task!
+### 🎙️ Direct Browser Voice Dictation (No AI Required)
+- **Native Web Speech API:** Works directly in supported browsers (`SpeechRecognition` / `webkitSpeechRecognition`) with graceful fallback when unsupported.
+- **Persistent VI | EN Toggle:** Compact language pill next to the Mic button saved in `localStorage` (`cozyNotes_micLang`, defaults to `'vi-VN'`).
+- **Body-Only Routing & Checklist Support:** Appends finalized phrases strictly to the note body (or creates new checklist items in Checklist mode) — never overwrites the Title.
+- **Silent Spoken Punctuation & Pause Detection:** Supports Vietnamese (`"dấu phẩy"`, `"dấu chấm"`, `"dấu chấm hỏi"`, `"dấu chấm than"`, `"dấu hai chấm"`, `"xuống dòng"`, `"gạch đầu dòng"`) and English (`"comma"`, `"period"`, `"question mark"`, `"exclamation mark"`, `"colon"`, `"new line"`, `"bullet point"`), plus accurate ref-based pause auto-punctuation (`. ` / `, `) and auto-capitalization.
+- **1,000-Character Body Limit** with live muted interim speech preview.
 
-### 📻 Built-in Retro Lofi Radio
-- Embedded vintage radio player on your desk with real track audio:
-  - **3 Distinct Channels:** 🌧️ *Rainy Night*, 📚 *Study*, 🌅 *Sunset*.
-  - **30+ Curated Lofi MP3 Tracks:** Seamless playback, track scrubber, volume control, track skip, and track name display.
+### 🔔 Reminders & Alarms
+- **Custom Cozy Inline Picker:** Collapsible reminder section inside the New/Edit modal featuring a note-color-matched mini month calendar, 24h Hour/Minute selectors (no clashing native popup), and single-row quick presets (`+15m`, `+1h`, `20:00`, `Tmrw 9:00`).
+- **Sticky Note Badges & Top Bar Bell:** Upcoming/overdue clock badges on cards, a desktop Top Bar bell popover (and mobile `...` menu entry) sorted chronologically with quick **Open**, **Done**, and **Clear** actions.
+- **Trigger Engine & Queued Portal Alert:** Polls every 12s plus on `visibilitychange` and `window.focus` (guarded by `isLoaded`). Multiple due reminders queue cleanly inside a single React Portal modal with **Done**, **Snooze (`+5m`, `+15m`, `+1h`)**, **Open Note**, and **Dismiss** actions.
+- **Soft Web Audio Chime & Background Notifications:** Plays a synthesized two-note bell chime (failing silently on autoplay blocks) and optionally fires a browser `Notification` when the tab is hidden and permission is granted.
 
-### ⏱️ Mini Laptop Pomodoro Timer
-- Clickable mini-laptop on your desk functioning as a dedicated focus timer.
-- Choose between preset focus intervals (15, 25, 45, or 60 minutes) or custom durations.
-- Displays live countdown on the mini laptop screen and rings a gentle chime when focus time is complete.
+### 🦊 Cozy Desk & Interactive Widgets
+- **Fox Mascot:** Animated orange fox in a blue tie with exclamation sparks, idle blinking, typing while composing, waving on reminders, and celebrating completed tasks.
+- **Mini Laptop Pomodoro Timer:** Clickable laptop on the desk with preset/custom focus intervals and live countdown display.
+- **Built-in Retro Lofi Radio:** 3 channels (🌧️ *Rainy Night*, 📚 *Study*, 🌅 *Sunset*) with 30+ bundled MP3 tracks, scrubber, skip, and volume controls.
+- **Message in a Bottle:** Send a message into the sea and receive a comforting mood-aware reply note after a short pause.
+- **Archive Chest:** Store completed notes inside the treasure chest; restore or permanently delete them anytime.
 
-### 🌧️ Dynamic Weather & Procedural ASMR Soundscapes
-- **4 Ambient Moods:**
-  - ☀️ **Clear:** Warm golden hour sunlight and serene vibes.
-  - 🌧️ **Rainy:** Realistic raindrop screen overlay with continuous procedural rain audio.
-  - 🌌 **Magical:** Ambient floating starlight particles and cosmic glow.
-  - ☁️ **Cloudy:** Soft diffused overcast ambiance.
-- **Synthesized Web Audio ASMR:** Procedurally generated sound effects without heavy asset downloads:
-  - Paper crinkle on note interaction.
-  - Satisfying bubble pop on deletion.
-  - Pencil scribble on task completion.
-  - Synthesized pink-noise rain loops, chimes, splash effects, and alarms.
+### 🎨 4 Harmonized Ambient Themes
+- **Theme 1 — Afternoon (`clear`):** Warm peach-sand wall, frosted cream navbar, teak/caramel wood desk.
+- **Theme 2 — Daylight (`rainy`):** Soft sky-blue wall with rain overlay & pink-noise rain loop, frosted white navbar, natural oak desk.
+- **Theme 3 — Cozy Night (`magical`):** Deep navy starry wall with floating sparkles, dark translucent navy navbar, deep walnut desk — **desk lamp ON** with warm amber light cone aimed at the fox and laptop.
+- **Theme 4 — Misty (`cloudy`):** Calm overcast gradient, frosted cool-mist navbar, taupe/ash wood desk.
+- All themes include smooth `300ms` transitions, an animated active Mood ring, and `≥ 4.5:1` contrast.
 
-### 🍾 Message in a Bottle
-- Jot down a reflection, concern, or wish and send it into the ocean.
-- Hear the splash as it drifts away, and receive an uplifting, mood-aware reply in return after a short pause.
-
-### 📦 Vintage Archive Chest
-- Finished with your notes? Store them in the vintage wooden treasure chest on your desk to keep your board tidy.
-- Open the chest modal anytime to review past notes, restore them to the active board, or delete them permanently.
-
-### ☁️ Cloud Sync & Authentication
-- **Multi-Device Synchronization:** Powered by Firebase Authentication (Google Sign-In + Email/Password).
-- **Real-Time Persistence:** All notes, positions, and mood histories synchronize live to Cloud Firestore.
+### ☁️ Cloud Sync & Data-Loss Protection
+- **Firebase Auth:** Google Sign-In and Email/Password authentication.
+- **Real-Time Firestore Sync with Safety Guards:** `useFirestoreSync.js` enforces UID-scoped hydration tracking (`isLoaded`, `hasHydratedRef`, `hydratedUidRef`), ignores `fromCache` missing-doc snapshots, initializes with `{ merge: true }`, writes outside React state updaters, and blocks empty-array `[]` overwrites unless explicitly authorized (`allowEmpty: true`).
 
 ---
 
@@ -91,12 +83,11 @@ Underneath its handcrafted aesthetic lies a modern, full-stack architecture powe
 | Layer | Technologies |
 |---|---|
 | **Core Framework** | [React 19](https://react.dev/), [Vite 8](https://vite.dev/) |
-| **Styling & Design** | [Tailwind CSS v4](https://tailwindcss.com/), Custom Vanilla CSS animations |
-| **Motion & Physics** | [Framer Motion 12](https://www.framer.com/motion/) |
-| **Icons & Visuals** | [Lucide React](https://lucide.dev/) |
+| **Styling & Design** | [Tailwind CSS v4](https://tailwindcss.com/), Custom CSS Variables & SVG Tile Patterns |
+| **Motion & Reordering** | [Framer Motion 12](https://www.framer.com/motion/) (`motion`, `AnimatePresence`, `Reorder`) |
+| **Icons** | [Lucide React](https://lucide.dev/) |
 | **Backend & Database** | [Firebase Authentication](https://firebase.google.com/docs/auth), [Cloud Firestore](https://firebase.google.com/docs/firestore) |
-| **Artificial Intelligence** | [Google Gemini 3.8 Flash API](https://ai.google.dev/) |
-| **Audio Engine** | Web Audio API (Procedural synthesis) + HTML5 Audio |
+| **Browser APIs** | Web Speech API (`SpeechRecognition`), Web Audio API (procedural chimes/ASMR), Notification API |
 
 ---
 
@@ -105,95 +96,78 @@ Underneath its handcrafted aesthetic lies a modern, full-stack architecture powe
 ```text
 Cozy-Notes/
 ├── public/
-│   ├── favicon.svg          # Favicon icon
-│   └── WebIcon.png          # High-resolution cozy fox app icon
+│   ├── favicon.svg               # SVG favicon
+│   └── WebIcon.png               # Official Cozy Notes app icon & navbar logo
 ├── src/
-│   ├── assets/              # Lofi audio tracks, ambient sound clips & icons
-│   │   ├── Musics/          # Rainy Night, Study, and Sunset lofi music
-│   │   └── Sounds/          # Keyboard typing and notification sounds
+│   ├── assets/
+│   │   ├── Musics/               # Rainy Night, Study, and Sunset lofi MP3 tracks
+│   │   └── Sounds/               # Keyboard & new-note audio clips
 │   ├── components/
-│   │   ├── ArchiveChest.jsx # Vintage chest widget on desk
-│   │   ├── ArchiveModal.jsx # Archive management dialog
-│   │   ├── AuthScreen.jsx   # Google & Email/Password login modal
-│   │   ├── BottleCompanion.jsx # Message in a bottle interactive popover
-│   │   ├── CozyDesk.jsx     # Bottom desk layout (fox, coffee, laptop, radio)
-│   │   ├── Fox.jsx          # SVG/CSS animated fox companion
-│   │   ├── LofiRadio.jsx    # Audio player modal and desk radio
-│   │   ├── MoodSelector.jsx # Weather & mood selector pills
-│   │   ├── NewNoteButton.jsx# Floating action button
-│   │   ├── NewNoteModal.jsx # Rich-text editor with Voice-to-Text
-│   │   ├── RainOverlay.jsx  # Animated canvas/CSS rain effect
-│   │   ├── StickyNote.jsx   # Draggable sticky note component
-│   │   ├── TimerModal.jsx   # Pomodoro duration configuration modal
-│   │   └── Whiteboard.jsx   # Infinite-feel canvas with pan/zoom controls
+│   │   ├── ArchiveChest.jsx      # Desk treasure chest widget
+│   │   ├── ArchiveModal.jsx      # Archive viewer / restore / delete modal
+│   │   ├── AuthScreen.jsx        # Google & Email/Password login screen
+│   │   ├── BottleCompanion.jsx   # Message in a bottle interactive prop
+│   │   ├── CozyDesk.jsx          # Compact centered walnut desk (props, lamp, laptop, mug)
+│   │   ├── Fox.jsx               # Animated fox mascot with blue tie & sparks
+│   │   ├── InlineDateTimePicker.jsx # Custom note-color-matched calendar & 24h time picker
+│   │   ├── LofiRadio.jsx         # Desk radio & multi-channel audio player
+│   │   ├── MoodSelector.jsx      # Animated 4-theme mood switcher pill
+│   │   ├── NewNoteButton.jsx     # Single warm-amber floating action button
+│   │   ├── NewNoteModal.jsx      # Create/Edit modal (Text/Checklist, Mic, Reminder, Dirty guard)
+│   │   ├── RainOverlay.jsx       # Animated rain screen overlay
+│   │   ├── ReminderAlertModal.jsx# Queued React Portal reminder alert modal
+│   │   ├── StickyNote.jsx        # Desktop canvas note & mobile reorderable card
+│   │   ├── TimerModal.jsx        # Pomodoro focus timer modal
+│   │   └── Whiteboard.jsx        # Zoom-sharp 2500×1500 board & scrollable mobile stack
 │   ├── context/
-│   │   └── AuthContext.jsx  # Firebase authentication context provider
+│   │   └── AuthContext.jsx       # Firebase Auth context (exposes authLoading)
 │   ├── hooks/
-│   │   └── useFirestoreSync.js # Real-time Firestore synchronization hook
+│   │   └── useFirestoreSync.js   # Guarded real-time Firestore synchronization hook
 │   ├── utils/
-│   │   ├── aiAssistant.js   # Gemini API calls (Voice formatting, Auto-Organize)
-│   │   ├── aiResponse.js    # Message in a Bottle mood response logic
-│   │   ├── audio.js         # Web Audio API sound synthesis (ASMR sounds)
-│   │   └── lofiTracks.js    # Music glob importer and playlist manager
-│   ├── App.jsx              # Main application root
-│   ├── firebase.js          # Firebase SDK initialization
-│   ├── index.css            # Global theme styles & custom animations
-│   └── main.jsx             # React DOM entry point
-├── .env.example             # Environment configuration template
-├── package.json             # Dependencies and scripts
-└── vite.config.js           # Vite configuration
+│   │   ├── aiResponse.js         # Local mood-aware Message in a Bottle replies
+│   │   ├── audio.js              # Web Audio API procedural ASMR & reminder chime
+│   │   ├── dictationFormat.js    # VI/EN spoken punctuation & pause-aware formatter
+│   │   ├── lofiTracks.js         # Bundled music playlist loader
+│   │   ├── reminderUtils.js      # Epoch/local time conversion, presets & labels
+│   │   └── sanitizeNoteHtml.js   # DOMParser HTML sanitizer for clean copy/cut/paste
+│   ├── App.jsx                   # Root app, Top Bar, reminder engine & modals
+│   ├── firebase.js               # Firebase SDK initialization
+│   ├── index.css                 # 4-theme CSS variables, SVG wall patterns & animations
+│   └── main.jsx                  # React DOM entry point
+├── .env.example                  # Optional env template (no AI key required)
+├── package.json                  # Dependencies and scripts
+└── vite.config.js                # Vite configuration
 ```
 
 ---
 
 ## 🚀 Getting Started
 
-Follow these steps to run Cozy Notes locally on your machine:
-
 ### 1. Prerequisites
-- **Node.js** (v18.0.0 or higher recommended)
-- **npm**, **pnpm**, or **yarn**
-- A **Google Gemini API Key** (Free tier available at [Google AI Studio](https://aistudio.google.com/))
+- **Node.js** (v18 or higher recommended)
+- **npm** (or pnpm / yarn)
 
-### 2. Clone the Repository
+### 2. Clone & Install
 ```bash
 git clone https://github.com/drago1000k/Cozy-Notes.git
 cd Cozy-Notes
-```
-
-### 3. Install Dependencies
-```bash
 npm install
 ```
 
-### 4. Configure Environment Variables
-Copy `.env.example` into a new `.env` file:
-```bash
-cp .env.example .env
-```
-
-Open `.env` and fill in your Gemini API key:
-```env
-VITE_GEMINI_API_KEY=your_gemini_api_key_here
-```
-
-> [!TIP]
-> Firebase credentials are pre-configured in `src/firebase.js` for immediate out-of-the-box evaluation. For production deployments or your own Firebase project, replace the `firebaseConfig` object with your own Firebase project keys and enable **Email/Password** and **Google** auth providers in the Firebase Console.
-
-### 5. Launch the Development Server
+### 3. Run Locally
+No API keys are required to run Cozy Notes out of the box!
 ```bash
 npm run dev
 ```
+Open `http://localhost:5173` in your browser.
 
-Visit `http://localhost:5173` in your browser.
+> [!TIP]
+> Firebase credentials are pre-configured in `src/firebase.js` for immediate evaluation. For your own deployment, replace the `firebaseConfig` object with your own Firebase project settings and enable **Email/Password** and **Google** sign-in providers in the Firebase Console.
 
-### 6. Build for Production
-To generate an optimized production bundle:
+### 4. Lint & Production Build
 ```bash
+npm run lint
 npm run build
-```
-To preview the production build locally:
-```bash
 npm run preview
 ```
 
@@ -203,23 +177,16 @@ npm run preview
 
 | Shortcut | Action |
 |---|---|
-| <kbd>N</kbd> | Open New Note modal (when not focused on an input) |
-| <kbd>Ctrl</kbd> + <kbd>Enter</kbd> / <kbd>⌘</kbd> + <kbd>Enter</kbd> | Save and pin note |
-| <kbd>Esc</kbd> | Close any open modal |
-
----
-
-## ⚙️ Environment Variables Reference
-
-| Variable | Description | Required |
-|---|---|:---:|
-| `VITE_GEMINI_API_KEY` | Google Gemini API key used for voice dictation formatting and semantic Auto-Organize clustering. | **Yes** |
+| <kbd>N</kbd> | Open New Note modal (when not typing in an input) |
+| <kbd>Ctrl</kbd> + <kbd>Enter</kbd> / <kbd>⌘</kbd> + <kbd>Enter</kbd> | Save note or checklist |
+| <kbd>Enter</kbd> *(inside checklist row)* | Insert and focus a new item below |
+| <kbd>Backspace</kbd> *(empty checklist row)* | Remove row and focus previous item |
+| <kbd>Esc</kbd> | Close inline reminder picker first, or close modal |
 
 ---
 
 ## 🤝 Contributing
 
-Contributions, issues, and feature requests are welcome!
 1. Fork the Project.
 2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`).
 3. Commit your Changes (`git commit -m 'Add some AmazingFeature'`).
