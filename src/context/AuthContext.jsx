@@ -4,7 +4,9 @@ import {
   signInWithEmailAndPassword, 
   signOut, 
   onAuthStateChanged,
-  signInWithPopup
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult
 } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 
@@ -18,6 +20,7 @@ export function useAuth() {
 export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState('');
 
   function register(email, password) {
     return createUserWithEmailAndPassword(auth, email, password);
@@ -28,7 +31,13 @@ export function AuthProvider({ children }) {
   }
 
   function loginWithGoogle() {
-    return signInWithPopup(auth, googleProvider);
+    // Call signInWithPopup synchronously so the browser preserves the user gesture
+    return signInWithPopup(auth, googleProvider).catch((err) => {
+      if (err?.code === 'auth/popup-blocked') {
+        return signInWithRedirect(auth, googleProvider);
+      }
+      throw err;
+    });
   }
 
   function logout() {
@@ -36,17 +45,45 @@ export function AuthProvider({ children }) {
   }
 
   useEffect(() => {
+    let active = true;
+
+    // Safely resolve any pending Google redirect result once on mount
+    // without blocking onAuthStateChanged or authLoading.
+    getRedirectResult(auth)
+      .then((result) => {
+        if (active && result?.user) {
+          setCurrentUser(result.user);
+        }
+      })
+      .catch((err) => {
+        if (!active || !err) return;
+        if (err.code === 'auth/popup-closed-by-user') {
+          setAuthError('Google sign-in was canceled before finishing.');
+        } else if (err.code === 'auth/unauthorized-domain') {
+          setAuthError(
+            'This domain is not authorized in Firebase Authentication. Add it under Authorized domains in the Firebase Console.'
+          );
+        } else {
+          setAuthError('Unable to complete Google sign-in. Please try again.');
+        }
+      });
+
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
       setLoading(false);
     });
 
-    return unsubscribe;
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   const value = {
     currentUser,
     authLoading: loading,
+    authError,
+    clearAuthError: () => setAuthError(''),
     login,
     register,
     loginWithGoogle,

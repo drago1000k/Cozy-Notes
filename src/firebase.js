@@ -3,14 +3,41 @@ import { getAnalytics } from 'firebase/analytics';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 
+function sanitizeEnvValue(value) {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/^["']|["']$/g, '').trim();
+}
+
+function sanitizeAuthDomain(value) {
+  const cleaned = sanitizeEnvValue(value);
+  if (!cleaned) return '';
+  return cleaned.replace(/^https?:\/\//i, '').replace(/\/+$/, '').trim();
+}
+
+const REQUIRED_ENV_KEYS = [
+  'VITE_FIREBASE_API_KEY',
+  'VITE_FIREBASE_AUTH_DOMAIN',
+  'VITE_FIREBASE_PROJECT_ID',
+  'VITE_FIREBASE_STORAGE_BUCKET',
+  'VITE_FIREBASE_MESSAGING_SENDER_ID',
+  'VITE_FIREBASE_APP_ID',
+];
+
+const missingEnvKeys = REQUIRED_ENV_KEYS.filter((key) => !sanitizeEnvValue(import.meta.env[key]));
+if (missingEnvKeys.length > 0 && typeof console !== 'undefined') {
+  console.warn(
+    `[Firebase] Missing env vars (${missingEnvKeys.join(', ')}). Falling back to built-in project config.`
+  );
+}
+
 const firebaseConfig = {
-  apiKey: "AIzaSyCegsrJJDryMoXgNB3r7F_ywtUzJAGjwU0",
-  authDomain: "todolist-alos.firebaseapp.com",
-  projectId: "todolist-alos",
-  storageBucket: "todolist-alos.firebasestorage.app",
-  messagingSenderId: "1030535580845",
-  appId: "1:1030535580845:web:fe6e93468f53b231ac8a24",
-  measurementId: "G-0T7SYPQT6P"
+  apiKey: sanitizeEnvValue(import.meta.env.VITE_FIREBASE_API_KEY) || "AIzaSyCegsrJJDryMoXgNB3r7F_ywtUzJAGjwU0",
+  authDomain: sanitizeAuthDomain(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN) || "todolist-alos.firebaseapp.com",
+  projectId: sanitizeEnvValue(import.meta.env.VITE_FIREBASE_PROJECT_ID) || "todolist-alos",
+  storageBucket: sanitizeEnvValue(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET) || "todolist-alos.firebasestorage.app",
+  messagingSenderId: sanitizeEnvValue(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID) || "1030535580845",
+  appId: sanitizeEnvValue(import.meta.env.VITE_FIREBASE_APP_ID) || "1:1030535580845:web:fe6e93468f53b231ac8a24",
+  measurementId: sanitizeEnvValue(import.meta.env.VITE_FIREBASE_MEASUREMENT_ID) || "G-0T7SYPQT6P"
 };
 
 // Initialize Firebase
