@@ -36,13 +36,23 @@ function formatAuthError(err) {
       'Network error. Please check your internet connection and try again.',
     'auth/popup-closed-by-user':
       'Google sign-in was canceled. You can try again whenever you are ready.',
+    'auth/cancelled-popup-request':
+      'Another sign-in pop-up is already open. Please close it and try again.',
     'auth/unauthorized-domain':
       'This domain is not authorized for Google Sign-In. Please add it in Firebase Console → Authentication → Settings → Authorized domains.',
     'auth/popup-blocked':
       'Your browser blocked the sign-in pop-up. Redirecting to Google Sign-In…',
+    'auth/internal-error':
+      'Firebase encountered an internal sign-in error. Please try again in a moment.',
+    'auth/operation-not-allowed':
+      'This sign-in method is not enabled in Firebase Authentication settings.',
+    'auth/operation-not-supported-in-this-environment':
+      'This sign-in method is not supported in your current browser environment.',
+    'auth/account-exists-with-different-credential':
+      'An account already exists with this email using a different sign-in method.',
   };
   if (code && map[code]) return map[code];
-  return 'Something went wrong while signing in. Please try again.';
+  return `Something went wrong while signing in (${err?.code || err?.message || 'unknown'}). Please try again.`;
 }
 
 const HIGHLIGHTS = [
@@ -137,6 +147,7 @@ export default function AuthScreen({ setMascotState }) {
       }
       setMascotState('wave');
     } catch (err) {
+      console.error('[Auth Error]', err?.code, err?.message, err);
       setError(formatAuthError(err));
       setMascotState('shake');
       setTimeout(() => setMascotState('idle'), 1500);
@@ -159,6 +170,7 @@ export default function AuthScreen({ setMascotState }) {
         setLoading(false);
       })
       .catch((err) => {
+        console.error('[Auth Error]', err?.code, err?.message, err);
         setError(formatAuthError(err));
         setMascotState('shake');
         setTimeout(() => setMascotState('idle'), 1500);
