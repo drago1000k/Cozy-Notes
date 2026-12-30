@@ -9,6 +9,7 @@ import {
 } from '../utils/sanitizeNoteHtml';
 import {
   uploadNoteImage,
+  extractPublicIds,
   MAX_IMAGES_PER_NOTE,
 } from '../utils/imageUpload';
 import InlineDateTimePicker from './InlineDateTimePicker';
@@ -97,7 +98,7 @@ const IS_MAC =
   typeof navigator !== 'undefined' &&
   /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
 
-export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
+export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote, onCleanupImages }) {
   const [title, setTitle] = useState(editNote ? editNote.title || '' : '');
   const [text, setText] = useState(editNote ? editNote.text || '' : '');
   const [noteType, setNoteType] = useState(editNote?.type === 'checklist' ? 'checklist' : 'note');
@@ -128,6 +129,20 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
   const [backdropNudge, setBackdropNudge] = useState(0);
   const reminderDraftRef = useRef(null);
   const fileInputRef = useRef(null);
+  const sessionUploadedIdsRef = useRef(new Set());
+  const didSaveRef = useRef(false);
+  const [initialImageIds] = useState(
+    () => new Set(editNote && Array.isArray(editNote.images) ? extractPublicIds(editNote.images) : [])
+  );
+
+  const handleCloseWithoutSave = () => {
+    if (!didSaveRef.current && sessionUploadedIdsRef.current.size > 0 && onCleanupImages) {
+      const orphanedIds = Array.from(sessionUploadedIdsRef.current);
+      sessionUploadedIdsRef.current.clear();
+      onCleanupImages(orphanedIds);
+    }
+    onClose();
+  };
 
   const [initSnap] = useState(() => ({
     title: editNote ? editNote.title || '' : '',
@@ -276,6 +291,10 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
         uploaded.push(entry);
       }
       if (uploaded.length > 0) {
+        const newIds = extractPublicIds(uploaded);
+        for (const pid of newIds) {
+          sessionUploadedIdsRef.current.add(pid);
+        }
         setImages((prev) => [...prev, ...uploaded].slice(0, MAX_IMAGES_PER_NOTE));
       }
       if (files.length > slotsLeft) {
@@ -289,6 +308,19 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
   };
 
   const handleRemoveImage = (imgId) => {
+    const target = images.find((img) => img.id === imgId);
+    const pid = typeof target?.publicId === 'string' ? target.publicId.trim() : '';
+
+    // If this was a fresh upload from the current modal session, delete it immediately
+    // on Cloudinary so removing it never leaves an orphan (whether saving or canceling later).
+    // Already-saved initialImageIds stay untouched until Save Changes.
+    if (pid && sessionUploadedIdsRef.current.has(pid)) {
+      sessionUploadedIdsRef.current.delete(pid);
+      if (onCleanupImages) {
+        onCleanupImages([pid]);
+      }
+    }
+
     setImages((prev) => prev.filter((img) => img.id !== imgId));
     setImageError('');
   };
@@ -423,7 +455,7 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
       if (isReminderOpen) {
         setIsReminderOpen(false);
       } else {
-        onClose();
+        handleCloseWithoutSave();
       }
     }
   };
@@ -480,6 +512,19 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
       images,
     };
 
+    const finalImageIds = new Set(extractPublicIds(images));
+    const toDelete = Array.from(
+      new Set([...initialImageIds, ...sessionUploadedIdsRef.current])
+    ).filter((pid) => !finalImageIds.has(pid));
+
+    // Clear session uploads before closing so unmount/close cleanup never deletes saved images
+    sessionUploadedIdsRef.current.clear();
+    didSaveRef.current = true;
+
+    if (toDelete.length > 0 && onCleanupImages) {
+      onCleanupImages(toDelete);
+    }
+
     if (noteType === 'checklist') {
       const summaryText = cleanedChecklistItems.map((it) => `- ${it.text}`).join('\n');
       if (editNote && onUpdate) {
@@ -531,7 +576,7 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
       if (isReminderOpen) {
         setIsReminderOpen(false);
       } else {
-        onClose();
+        handleCloseWithoutSave();
       }
     }
   };
@@ -765,7 +810,7 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
               // Never silently discard edits or exit while reminder editor is open
               setBackdropNudge((n) => n + 1);
             } else {
-              onClose();
+              handleCloseWithoutSave();
             }
           }
           setIsPointerDownOnBackdrop(false);
@@ -819,7 +864,7 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
               <motion.button
                 whileHover={{ scale: 1.08, rotate: 90 }}
                 whileTap={{ scale: 0.92 }}
-                onClick={onClose}
+                onClick={handleCloseWithoutSave}
                 aria-label="Close modal"
                 className="rounded-full flex items-center justify-center touch-manipulation"
                 style={{
@@ -1478,7 +1523,7 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
                 type="button"
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.97 }}
-                onClick={onClose}
+                onClick={handleCloseWithoutSave}
                 className="flex-1 rounded-lg py-2 text-sm font-semibold font-['Nunito'] touch-manipulation"
                 style={{
                   background: 'rgba(255,255,255,0.68)',

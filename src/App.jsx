@@ -28,6 +28,10 @@ import {
   formatReminderLabel,
   getNoteReminderTitle,
 } from './utils/reminderUtils';
+import {
+  extractPublicIds,
+  deleteCloudinaryImages,
+} from './utils/imageUpload';
 import { getAiResponse } from './utils/aiResponse';
 import { useAuth } from './context/AuthContext';
 import { useFirestoreSync } from './hooks/useFirestoreSync';
@@ -463,20 +467,36 @@ export default function App() {
     });
   }, [isLoaded, setNotes]);
 
+  const cleanupCloudinaryIds = useCallback((publicIds) => {
+    const ids = Array.isArray(publicIds) ? publicIds.filter(Boolean) : [];
+    if (ids.length === 0 || !currentUser?.getIdToken) return;
+    currentUser
+      .getIdToken()
+      .then((token) => deleteCloudinaryImages(ids, token))
+      .catch(() => {
+        // Silently ignore auth token errors so note actions never break
+      });
+  }, [currentUser]);
+
   const handleUpdateNote = useCallback((id, updatedData) => {
     setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, ...updatedData } : n)));
     playNewNoteSound();
   }, [setNotes]);
 
   const handleDelete = useCallback((id) => {
+    const target = notesLatestRef.current.find((n) => n.id === id);
+    const publicIds = target ? extractPublicIds(target.images) : [];
     setNotes((prev) => prev.filter((n) => n.id !== id), { allowEmpty: true });
-  }, [setNotes]);
+    if (publicIds.length > 0) cleanupCloudinaryIds(publicIds);
+  }, [setNotes, cleanupCloudinaryIds]);
 
   const handleClearAll = useCallback(() => {
     if (window.confirm('Are you sure you want to delete all notes?')) {
+      const allIds = notesLatestRef.current.flatMap((n) => extractPublicIds(n.images));
       setNotes([], { allowEmpty: true });
+      if (allIds.length > 0) cleanupCloudinaryIds(allIds);
     }
-  }, [setNotes]);
+  }, [setNotes, cleanupCloudinaryIds]);
 
   const handleToggleDone = useCallback((id) => {
     setNotes((prev) => {
@@ -499,8 +519,11 @@ export default function App() {
   }, [setNotes]);
 
   const handleDeleteArchived = useCallback((id) => {
+    const target = notesLatestRef.current.find((n) => n.id === id);
+    const publicIds = target ? extractPublicIds(target.images) : [];
     setNotes((prev) => prev.filter((n) => n.id !== id), { allowEmpty: true });
-  }, [setNotes]);
+    if (publicIds.length > 0) cleanupCloudinaryIds(publicIds);
+  }, [setNotes, cleanupCloudinaryIds]);
 
   const handleEditRequest = useCallback((note) => {
     setEditingNote(note);
@@ -1335,7 +1358,7 @@ export default function App() {
 
       {/* ── Modals ── */}
       <AnimatePresence>
-        {showModal && <NewNoteModal editNote={editingNote} onClose={() => { setShowModal(false); setEditingNote(null); }} onAdd={handleAddNote} onUpdate={handleUpdateNote} />}
+        {showModal && <NewNoteModal editNote={editingNote} onClose={() => { setShowModal(false); setEditingNote(null); }} onAdd={handleAddNote} onUpdate={handleUpdateNote} onCleanupImages={cleanupCloudinaryIds} />}
       </AnimatePresence>
 
       <AnimatePresence>

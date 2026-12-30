@@ -122,7 +122,49 @@ export async function uploadNoteImage(file) {
   return {
     id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     url: data.secure_url,
+    ...(typeof data.public_id === 'string' && data.public_id.trim()
+      ? { publicId: data.public_id.trim() }
+      : {}),
     width: typeof data.width === 'number' ? data.width : width,
     height: typeof data.height === 'number' ? data.height : height,
   };
+}
+
+export function extractPublicIds(images) {
+  if (!Array.isArray(images)) return [];
+  return images
+    .map((img) => (typeof img?.publicId === 'string' ? img.publicId.trim() : ''))
+    .filter(Boolean);
+}
+
+const DELETE_BATCH_SIZE = 20;
+
+// Fire-and-forget cleanup via /api/delete-image (fails silently so UI flows never break).
+export async function deleteCloudinaryImages(publicIds, idToken) {
+  const uniqueIds = Array.from(
+    new Set(
+      (Array.isArray(publicIds) ? publicIds : [])
+        .map((id) => (typeof id === 'string' ? id.trim() : ''))
+        .filter(Boolean)
+    )
+  );
+  if (uniqueIds.length === 0 || !idToken) return;
+
+  for (let i = 0; i < uniqueIds.length; i += DELETE_BATCH_SIZE) {
+    const chunk = uniqueIds.slice(i, i + DELETE_BATCH_SIZE);
+    try {
+      await fetch('/api/delete-image', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ publicIds: chunk }),
+      });
+    } catch (err) {
+      if (import.meta.env.DEV) {
+        console.warn('[imageUpload] Cleanup request failed:', err);
+      }
+    }
+  }
 }
