@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Mail,
@@ -9,21 +9,40 @@ import {
   StickyNote,
   Bell,
   Mic,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import InteractiveFoxAvatar from './InteractiveFoxAvatar';
 
 function formatAuthError(err) {
   const code = err?.code;
-  if (code === 'auth/popup-closed-by-user') {
-    return 'Google sign-in was canceled. You can try again whenever you are ready.';
-  }
-  if (code === 'auth/unauthorized-domain') {
-    return 'This domain is not authorized for Google Sign-In. Please add it in Firebase Console → Authentication → Settings → Authorized domains.';
-  }
-  if (code === 'auth/popup-blocked') {
-    return 'Your browser blocked the sign-in pop-up. Redirecting to Google Sign-In…';
-  }
-  return err?.message || 'Failed to authenticate. Please try again.';
+  const map = {
+    'auth/invalid-credential':
+      'Invalid email or password. If you signed up with Google, please use Google Login below.',
+    'auth/wrong-password':
+      'Incorrect password. Please try again or use Google Login below.',
+    'auth/user-not-found':
+      'No account found with this email. Try creating one or using Google Login.',
+    'auth/invalid-email':
+      'Please enter a valid email address.',
+    'auth/email-already-in-use':
+      'This email is already registered. Try signing in instead.',
+    'auth/weak-password':
+      'Password is too weak. Please use at least 6 characters.',
+    'auth/too-many-requests':
+      'Too many failed attempts. Please wait a moment and try again.',
+    'auth/network-request-failed':
+      'Network error. Please check your internet connection and try again.',
+    'auth/popup-closed-by-user':
+      'Google sign-in was canceled. You can try again whenever you are ready.',
+    'auth/unauthorized-domain':
+      'This domain is not authorized for Google Sign-In. Please add it in Firebase Console → Authentication → Settings → Authorized domains.',
+    'auth/popup-blocked':
+      'Your browser blocked the sign-in pop-up. Redirecting to Google Sign-In…',
+  };
+  if (code && map[code]) return map[code];
+  return 'Something went wrong while signing in. Please try again.';
 }
 
 const HIGHLIGHTS = [
@@ -50,16 +69,63 @@ export default function AuthScreen({ setMascotState }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [activeField, setActiveField] = useState('none'); // 'none' | 'email' | 'password'
+  const [caretProgress, setCaretProgress] = useState(0);
+  const [caretTick, setCaretTick] = useState(0);
+  const passwordInputRef = useRef(null);
   const { login, register, loginWithGoogle, authError, clearAuthError } = useAuth();
 
-  const handleFocus = () => setMascotState('curious');
-  const handleBlur = () => setMascotState('idle');
+  const updateCaretGaze = (inputEl) => {
+    if (!inputEl) return;
+    const pos = typeof inputEl.selectionStart === 'number'
+      ? inputEl.selectionStart
+      : (inputEl.value || '').length;
+    setCaretProgress(Math.min(pos / 28, 1));
+    setCaretTick((t) => t + 1);
+  };
+
+  const handleEmailFocus = (e) => {
+    setActiveField('email');
+    updateCaretGaze(e.target);
+    setMascotState('curious');
+  };
+
+  const handlePasswordFocus = (e) => {
+    setActiveField('password');
+    updateCaretGaze(e.target);
+    setMascotState('curious');
+  };
+
+  const handleFieldBlur = () => {
+    setActiveField('none');
+    setMascotState('idle');
+  };
+
+  const handleTogglePassword = () => {
+    setShowPassword((prev) => !prev);
+    // Keep focus on the password input so the fox transitions smoothly between cover <-> peek
+    if (passwordInputRef.current && document.activeElement !== passwordInputRef.current) {
+      passwordInputRef.current.focus();
+      setActiveField('password');
+    }
+  };
+
+  const foxMode =
+    activeField === 'email'
+      ? 'email'
+      : activeField === 'password'
+      ? showPassword
+        ? 'peek'
+        : 'cover'
+      : 'idle';
 
   const displayError = error || authError;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setShowPassword(false);
     clearAuthError?.();
     setLoading(true);
 
@@ -103,6 +169,8 @@ export default function AuthScreen({ setMascotState }) {
   const toggleMode = () => {
     setIsLogin(!isLogin);
     setError('');
+    setShowPassword(false);
+    setActiveField('none');
     clearAuthError?.();
     setEmail('');
     setPassword('');
@@ -187,8 +255,14 @@ export default function AuthScreen({ setMascotState }) {
             </ul>
           </div>
 
-          {/* ── Right Column: High-Contrast Auth Form ── */}
-          <div className="px-5 py-5 md:px-7 md:py-6 flex flex-col justify-center">
+          {/* ── Right Column: High-Contrast Auth Form + Interactive Fox Avatar ── */}
+          <div className="px-5 py-4 md:px-7 md:py-5 flex flex-col justify-center">
+            <InteractiveFoxAvatar
+              mode={foxMode}
+              caretProgress={caretProgress}
+              caretTick={caretTick}
+            />
+
             <AnimatePresence mode="wait">
               <motion.div
                 key={isLogin ? 'login' : 'register'}
@@ -197,8 +271,8 @@ export default function AuthScreen({ setMascotState }) {
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.18 }}
               >
-                <div className="mb-3.5">
-                  <h2 className="m-0 font-['Patrick_Hand'] font-bold text-[26px] md:text-[28px] leading-tight text-[#2D221E]">
+                <div className="mb-3 text-center md:text-left">
+                  <h2 className="m-0 font-['Patrick_Hand'] font-bold text-[24px] md:text-[26px] leading-tight text-[#2D221E]">
                     {isLogin ? 'Welcome Back' : 'Create Account'}
                   </h2>
                   <p className="m-0 mt-0.5 text-xs font-bold font-['Nunito'] uppercase tracking-wider text-[#6B5849]">
@@ -221,7 +295,7 @@ export default function AuthScreen({ setMascotState }) {
                   </div>
                 )}
 
-                <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+                <form onSubmit={handleSubmit} className="flex flex-col gap-2.5">
                   <div className="relative">
                     <Mail
                       className="absolute left-3 top-1/2 -translate-y-1/2 text-[#6B5849] pointer-events-none"
@@ -234,9 +308,15 @@ export default function AuthScreen({ setMascotState }) {
                       aria-label="Email address"
                       required
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      onFocus={handleFocus}
-                      onBlur={handleBlur}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        updateCaretGaze(e.target);
+                      }}
+                      onKeyUp={(e) => updateCaretGaze(e.target)}
+                      onClick={(e) => updateCaretGaze(e.target)}
+                      onSelect={(e) => updateCaretGaze(e.target)}
+                      onFocus={handleEmailFocus}
+                      onBlur={handleFieldBlur}
                       className="w-full pl-9 pr-3.5 py-2.5 bg-white border border-[#D6C7B2] rounded-xl outline-none text-base sm:text-sm font-semibold font-['Nunito'] text-[#2D221E] placeholder:text-[#6B5849] placeholder:font-normal focus:border-[#B45309] focus:ring-2 focus:ring-[#B45309]/25 transition-colors"
                     />
                   </div>
@@ -248,16 +328,34 @@ export default function AuthScreen({ setMascotState }) {
                       aria-hidden="true"
                     />
                     <input
-                      type="password"
+                      ref={passwordInputRef}
+                      type={showPassword ? 'text' : 'password'}
                       placeholder="Password"
                       aria-label="Password"
                       required
                       value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      onFocus={handleFocus}
-                      onBlur={handleBlur}
-                      className="w-full pl-9 pr-3.5 py-2.5 bg-white border border-[#D6C7B2] rounded-xl outline-none text-base sm:text-sm font-semibold font-['Nunito'] text-[#2D221E] placeholder:text-[#6B5849] placeholder:font-normal focus:border-[#B45309] focus:ring-2 focus:ring-[#B45309]/25 transition-colors"
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        updateCaretGaze(e.target);
+                      }}
+                      onKeyUp={(e) => updateCaretGaze(e.target)}
+                      onClick={(e) => updateCaretGaze(e.target)}
+                      onSelect={(e) => updateCaretGaze(e.target)}
+                      onFocus={handlePasswordFocus}
+                      onBlur={handleFieldBlur}
+                      className="w-full pl-9 pr-11 py-2.5 bg-white border border-[#D6C7B2] rounded-xl outline-none text-base sm:text-sm font-semibold font-['Nunito'] text-[#2D221E] placeholder:text-[#6B5849] placeholder:font-normal focus:border-[#B45309] focus:ring-2 focus:ring-[#B45309]/25 transition-colors"
                     />
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={handleTogglePassword}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      aria-pressed={showPassword}
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center bg-transparent border-0 text-[#6B5849] hover:text-[#2D221E] cursor-pointer touch-manipulation transition-colors"
+                    >
+                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
                   </div>
 
                   <button

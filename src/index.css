@@ -433,3 +433,9 @@
   }
 }
 
+/* Suppress Edge/IE built-in duplicate password reveal button */
+input::-ms-reveal,
+input::-ms-clear {
+  display: none;
+}
+
