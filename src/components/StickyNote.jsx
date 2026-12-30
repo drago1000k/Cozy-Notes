@@ -14,17 +14,17 @@ const EDIT_COOLDOWN_MS = 350;
 const DESKTOP_CHECKLIST_PREVIEW = 5;
 
 const NOTE_COLORS = [
-  { bg: '#fef3c7', border: '#f59e0b', shadow: 'rgba(245,158,11,0.28)' },
-  { bg: '#fce7f3', border: '#ec4899', shadow: 'rgba(236,72,153,0.28)' },
-  { bg: '#d1fae5', border: '#34d399', shadow: 'rgba(52,211,153,0.28)' },
-  { bg: '#dbeafe', border: '#60a5fa', shadow: 'rgba(96,165,250,0.28)' },
-  { bg: '#ede9fe', border: '#a78bfa', shadow: 'rgba(167,139,250,0.28)' },
-  { bg: '#fee2e2', border: '#f87171', shadow: 'rgba(248,113,113,0.28)' },
-  { bg: '#fef9c3', border: '#facc15', shadow: 'rgba(250,204,21,0.28)' },
-  { bg: '#e0f2fe', border: '#38bdf8', shadow: 'rgba(56,189,248,0.28)' },
+  { bg: '#fef3c7', border: '#f59e0b', accent: '#92400E', pillBg: 'rgba(180, 83, 9, 0.13)', shadow: 'rgba(245,158,11,0.28)' },
+  { bg: '#fce7f3', border: '#ec4899', accent: '#BE185D', pillBg: 'rgba(190, 24, 93, 0.12)', shadow: 'rgba(236,72,153,0.28)' },
+  { bg: '#d1fae5', border: '#34d399', accent: '#047857', pillBg: 'rgba(4, 120, 87, 0.12)', shadow: 'rgba(52,211,153,0.28)' },
+  { bg: '#dbeafe', border: '#60a5fa', accent: '#1D4ED8', pillBg: 'rgba(29, 78, 216, 0.12)', shadow: 'rgba(96,165,250,0.28)' },
+  { bg: '#ede9fe', border: '#a78bfa', accent: '#6D28D9', pillBg: 'rgba(109, 40, 217, 0.12)', shadow: 'rgba(167,139,250,0.28)' },
+  { bg: '#fee2e2', border: '#f87171', accent: '#B91C1C', pillBg: 'rgba(185, 28, 28, 0.12)', shadow: 'rgba(248,113,113,0.28)' },
+  { bg: '#fef9c3', border: '#facc15', accent: '#92400E', pillBg: 'rgba(161, 98, 7, 0.14)', shadow: 'rgba(250,204,21,0.28)' },
+  { bg: '#e0f2fe', border: '#38bdf8', accent: '#0369A1', pillBg: 'rgba(3, 105, 161, 0.12)', shadow: 'rgba(56,189,248,0.28)' },
 ];
 
-export default function StickyNote({ note, boardScale = 1, isMobile = false, onDelete, onToggleDone, onToggleChecklistItem, onPositionChange, onInteract, onArchive, onEditRequest, onMobileDragEnd }) {
+export default function StickyNote({ note, boardScale = 1, isMobile = false, disableReorder = false, onDelete, onToggleDone, onToggleChecklistItem, onPositionChange, onInteract, onArchive, onEditRequest, onMobileDragEnd, onOpenLightbox }) {
   const color = NOTE_COLORS[note.colorIndex % NOTE_COLORS.length];
   const dragControls = useDragControls();
   const [isDragging, setIsDragging] = useState(false);
@@ -59,6 +59,8 @@ export default function StickyNote({ note, boardScale = 1, isMobile = false, onD
   const noteStyle = isAi ? {
     bg: 'rgba(204, 251, 241, 0.85)', // translucent teal
     border: '#14b8a6',
+    accent: '#0F625B',
+    pillBg: 'rgba(15, 98, 91, 0.13)',
     shadow: 'rgba(20, 184, 166, 0.4)'
   } : color;
 
@@ -187,6 +189,78 @@ export default function StickyNote({ note, boardScale = 1, isMobile = false, onD
   const hasActiveReminder =
     !note.done && typeof note.reminderAt === 'number' && Number.isFinite(note.reminderAt);
   const reminderInfo = hasActiveReminder ? formatReminderLabel(note.reminderAt) : null;
+  const noteImages = Array.isArray(note.images) ? note.images.filter((img) => img?.url) : [];
+
+  const renderThumbnails = (mobile = false) => {
+    if (noteImages.length === 0) return null;
+    const count = noteImages.length;
+    const visible = noteImages.slice(0, 3);
+    const overflowCount = Math.max(0, count - 3);
+
+    const gridClass =
+      count === 1
+        ? 'w-full'
+        : count === 2
+        ? 'grid grid-cols-2 gap-1.5 w-full'
+        : 'grid grid-cols-3 gap-1.5 w-full';
+
+    const thumbClass =
+      count === 1
+        ? mobile
+          ? 'w-full h-32 rounded-lg'
+          : 'w-full h-24 rounded-lg'
+        : count === 2
+        ? 'w-full aspect-[4/3] rounded-md'
+        : 'w-full aspect-square rounded-md';
+
+    return (
+      <div
+        className={`${gridClass} overflow-hidden ${mobile ? 'mt-2 mb-1' : 'mb-2'}`}
+        style={{ position: 'relative', zIndex: 3 }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        {visible.map((img, idx) => {
+          const showOverflowBadge = overflowCount > 0 && idx === 2;
+          return (
+            <button
+              key={img.id || img.url}
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onOpenLightbox) onOpenLightbox(noteImages, idx);
+              }}
+              onDoubleClick={(e) => e.stopPropagation()}
+              aria-label={
+                showOverflowBadge
+                  ? `View attachment ${idx + 1} and ${overflowCount} more`
+                  : `View attachment ${idx + 1}`
+              }
+              title="View image"
+              className={`relative block overflow-hidden p-0 cursor-pointer border border-black/10 touch-manipulation bg-white/40 ${thumbClass}`}
+            >
+              <img
+                src={img.url}
+                alt="Note attachment"
+                loading="lazy"
+                className="w-full h-full object-cover block pointer-events-none"
+              />
+              {showOverflowBadge && (
+                <span
+                  className="absolute inset-0 flex items-center justify-center text-xs font-bold font-['Nunito'] text-white pointer-events-none"
+                  style={{ background: 'rgba(15, 16, 28, 0.58)' }}
+                >
+                  +{overflowCount}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
 
   const renderReminderBadge = () => {
     if (!reminderInfo) return null;
@@ -196,14 +270,16 @@ export default function StickyNote({ note, boardScale = 1, isMobile = false, onD
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
         title={`Reminder: ${reminderInfo.fullLabel}`}
-        className="inline-flex items-center gap-1 text-xs font-bold font-['Nunito'] px-1.5 py-0.5 rounded-full tabular-nums select-none mb-1.5 self-start"
+        className="inline-flex items-center gap-1 text-xs font-bold font-['Nunito'] px-2 py-0.5 rounded-full tabular-nums select-none mb-1.5 self-start"
         style={{
-          color: reminderInfo.isOverdue ? '#991B1B' : mutedTextColor,
-          background: reminderInfo.isOverdue ? '#FEF2F2' : 'rgba(255,255,255,0.72)',
-          border: reminderInfo.isOverdue ? '1px solid rgba(153, 27, 27, 0.28)' : `1px solid ${noteStyle.border}45`,
+          color: reminderInfo.isOverdue ? '#991B1B' : noteStyle.accent,
+          background: reminderInfo.isOverdue ? '#FEF2F2' : noteStyle.pillBg,
+          border: reminderInfo.isOverdue
+            ? '1px solid rgba(153, 27, 27, 0.28)'
+            : `1px solid ${noteStyle.accent}28`,
         }}
       >
-        <Clock size={11} strokeWidth={2.5} />
+        <Clock size={12} strokeWidth={2.4} />
         {reminderInfo.label}
       </span>
     );
@@ -301,24 +377,28 @@ export default function StickyNote({ note, boardScale = 1, isMobile = false, onD
       >
         <div className="flex items-start">
           {/* Dedicated drag-reorder grip handle: touch-action: none + stopPropagation strictly here */}
-          <button
-            type="button"
-            aria-label="Drag to reorder note"
-            title="Drag to reorder"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              dragControls.start(e);
-            }}
-            onClick={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => e.stopPropagation()}
-            style={{
-              touchAction: 'none',
-              color: mutedTextColor,
-            }}
-            className="w-9 min-h-[44px] self-stretch shrink-0 flex items-center justify-center bg-transparent border-0 cursor-grab active:cursor-grabbing select-none p-0"
-          >
-            <GripVertical size={17} />
-          </button>
+          {disableReorder ? (
+            <div className="w-3 shrink-0" aria-hidden="true" />
+          ) : (
+            <button
+              type="button"
+              aria-label="Drag to reorder note"
+              title="Drag to reorder"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                dragControls.start(e);
+              }}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              style={{
+                touchAction: 'none',
+                color: mutedTextColor,
+              }}
+              className="w-9 min-h-[44px] self-stretch shrink-0 flex items-center justify-center bg-transparent border-0 cursor-grab active:cursor-grabbing select-none p-0"
+            >
+              <GripVertical size={17} />
+            </button>
+          )}
 
           {/* Note body: scrolls list naturally; clean double-tap opens edit mode */}
           <div
@@ -357,6 +437,8 @@ export default function StickyNote({ note, boardScale = 1, isMobile = false, onD
                 }}
               />
             )}
+
+            {renderThumbnails(true)}
           </div>
         </div>
 
@@ -586,12 +668,14 @@ export default function StickyNote({ note, boardScale = 1, isMobile = false, onD
               textDecoration: note.done ? 'line-through' : 'none',
               opacity: note.done ? 0.5 : 1,
               transition: 'opacity 0.28s ease',
-              paddingBottom: 12,
+              paddingBottom: 10,
               position: 'relative',
               zIndex: 1,
             }}
           />
         )}
+
+        {renderThumbnails(false)}
 
         {/* Footer row */}
         <div

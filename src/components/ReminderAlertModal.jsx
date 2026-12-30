@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Bell, Check, Clock, ExternalLink, X } from 'lucide-react';
+import { Bell, Check, Clock, ExternalLink, Volume2, VolumeX, X } from 'lucide-react';
 import Fox from './Fox';
 import { formatReminderLabel, getNoteReminderTitle } from '../utils/reminderUtils';
 
@@ -15,6 +15,8 @@ export default function ReminderAlertModal({
   nowMs = 0,
   queueIndex = 0,
   queueTotal = 1,
+  isMuted = false,
+  onToggleMute,
   onDone,
   onSnooze,
   onDismiss,
@@ -83,19 +85,39 @@ export default function ReminderAlertModal({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => onDismiss(note.id)}
-                aria-label="Dismiss reminder"
-                title="Dismiss"
-                className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer border-0 touch-manipulation"
-                style={{
-                  background: 'var(--color-pill-bg)',
-                  color: 'var(--color-nav-text)',
-                }}
-              >
-                <X size={15} />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onToggleMute && (
+                  <button
+                    type="button"
+                    onClick={onToggleMute}
+                    aria-label={isMuted ? 'Unmute alarm' : 'Mute alarm'}
+                    aria-pressed={isMuted}
+                    title={isMuted ? 'Muted — tap to unmute' : 'Mute alarm'}
+                    className="inline-flex items-center gap-1 h-8 px-2.5 rounded-full text-xs font-bold font-['Nunito'] cursor-pointer touch-manipulation border-0"
+                    style={{
+                      background: isMuted ? '#B91C1C' : 'var(--color-pill-bg)',
+                      color: isMuted ? '#FFFFFF' : 'var(--color-nav-text)',
+                    }}
+                  >
+                    {isMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                    <span>{isMuted ? 'Muted' : 'Mute'}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => onDismiss(note.id)}
+                  aria-label="Dismiss reminder"
+                  title="Dismiss"
+                  className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer border-0 touch-manipulation"
+                  style={{
+                    background: 'var(--color-pill-bg)',
+                    color: 'var(--color-nav-text)',
+                  }}
+                >
+                  <X size={15} />
+                </button>
+              </div>
             </div>
 
             {/* Mascot reaction + note preview */}

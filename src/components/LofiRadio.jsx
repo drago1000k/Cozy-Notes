@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { TRACKS } from '../utils/lofiTracks';
+import { attachLofiAudioElement, setLofiMasterVolume } from '../utils/audio';
 import { Play, Pause, SkipForward, SkipBack, Volume2 } from 'lucide-react';
 
 export default function LofiRadio() {
@@ -42,9 +43,9 @@ export default function LofiRadio() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isOpen, isMobile]);
 
-  // Adjust volume
+  // Adjust volume (updates Web Audio GainNode when attached for smooth ducking)
   useEffect(() => {
-    if (audioRef.current) audioRef.current.volume = volume;
+    setLofiMasterVolume(volume);
   }, [volume]);
 
   // Automatically play the next track when currentTrack changes
@@ -63,6 +64,7 @@ export default function LofiRadio() {
   // Handle play/pause toggle securely
   const handleTogglePlay = () => {
     if (!audioRef.current) return;
+    attachLofiAudioElement(audioRef.current, volume);
     if (isPlaying) {
       audioRef.current.pause();
     } else {

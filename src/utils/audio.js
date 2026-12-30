@@ -432,7 +432,74 @@ export function playMoodSound(mood) {
   // rainy is handled by the continuous rain sound toggle
 }
 
-// Soft, brief cozy reminder chime synthesized via Web Audio API.
+// ── Lofi Radio Web Audio Gain Ducking Bridge ─────────────────────────────────
+let lofiSourceEl = null;
+let lofiSourceNode = null;
+let lofiGainNode = null;
+let lofiUserVolume = 0.5;
+let lofiIsDucked = false;
+
+function getLofiGainTarget() {
+  const safeVol = Math.max(0, Math.min(1, lofiUserVolume));
+  return lofiIsDucked ? safeVol * 0.15 : safeVol;
+}
+
+export function attachLofiAudioElement(audioEl, initialVolume = 0.5) {
+  if (!audioEl || typeof window === 'undefined') return;
+  lofiUserVolume = Math.max(0, Math.min(1, initialVolume));
+  if (lofiSourceEl === audioEl && lofiGainNode) return;
+
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    if (!lofiSourceNode) {
+      lofiSourceEl = audioEl;
+      lofiSourceNode = ctx.createMediaElementSource(audioEl);
+      lofiGainNode = ctx.createGain();
+      lofiGainNode.gain.setValueAtTime(getLofiGainTarget(), ctx.currentTime);
+      lofiSourceNode.connect(lofiGainNode);
+      lofiGainNode.connect(ctx.destination);
+      // Let GainNode govern effective volume so ramps stay smooth
+      audioEl.volume = 1;
+    }
+  } catch {
+    // Fallback gracefully if MediaElementAudioSourceNode cannot attach
+  }
+}
+
+export function setLofiMasterVolume(vol) {
+  lofiUserVolume = Math.max(0, Math.min(1, Number(vol) || 0));
+  if (lofiGainNode && audioCtx) {
+    try {
+      const now = audioCtx.currentTime;
+      lofiGainNode.gain.cancelScheduledValues(now);
+      lofiGainNode.gain.setValueAtTime(lofiGainNode.gain.value, now);
+      lofiGainNode.gain.linearRampToValueAtTime(getLofiGainTarget(), now + 0.08);
+    } catch {
+      // Ignore audio scheduling issues
+    }
+  } else if (lofiSourceEl) {
+    lofiSourceEl.volume = getLofiGainTarget();
+  }
+}
+
+export function setLofiDucked(ducked) {
+  const next = Boolean(ducked);
+  if (lofiIsDucked === next) return;
+  lofiIsDucked = next;
+
+  if (!lofiGainNode || !audioCtx) return;
+  try {
+    const now = audioCtx.currentTime;
+    lofiGainNode.gain.cancelScheduledValues(now);
+    lofiGainNode.gain.setValueAtTime(lofiGainNode.gain.value, now);
+    lofiGainNode.gain.linearRampToValueAtTime(getLofiGainTarget(), now + 0.3);
+  } catch {
+    // Silently ignore Web Audio scheduling errors
+  }
+}
+
+// Soft, brief cozy reminder chime motif synthesized via Web Audio API.
 // Fails silently if audio playback is blocked by browser autoplay rules.
 export function playReminderChime() {
   try {
@@ -443,8 +510,9 @@ export function playReminderChime() {
     }
     const now = ctx.currentTime;
     const notes = [
-      { freq: 659.25, start: 0, dur: 0.42 },     // E5
-      { freq: 880.0, start: 0.16, dur: 0.6 },   // A5
+      { freq: 659.25, start: 0, dur: 0.38 },     // E5
+      { freq: 880.0, start: 0.16, dur: 0.45 },   // A5
+      { freq: 1046.5, start: 0.34, dur: 0.65 },  // C6
     ];
     for (const n of notes) {
       const osc = ctx.createOscillator();

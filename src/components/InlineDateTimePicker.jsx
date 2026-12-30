@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
@@ -17,7 +17,7 @@ function getInitialDate(value) {
   return d;
 }
 
-export default function InlineDateTimePicker({ value, color, onDone, onCancel }) {
+export default function InlineDateTimePicker({ value, color, onDone, onCancel, draftRef }) {
   const initial = useMemo(() => getInitialDate(value), [value]);
 
   const [viewYear, setViewYear] = useState(initial.getFullYear());
@@ -29,6 +29,27 @@ export default function InlineDateTimePicker({ value, color, onDone, onCancel })
   });
   const [hour, setHour] = useState(initial.getHours());
   const [minute, setMinute] = useState(initial.getMinutes());
+
+  // Expose live draft timestamp so submitting the parent modal directly
+  // auto-commits the selected date/time without requiring clicking "Done" first.
+  useEffect(() => {
+    if (!draftRef) return;
+    const safeHour = Math.max(0, Math.min(23, Number(hour) || 0));
+    const safeMinute = Math.max(0, Math.min(59, Number(minute) || 0));
+    const draftDate = new Date(
+      selectedDay.year,
+      selectedDay.month,
+      selectedDay.day,
+      safeHour,
+      safeMinute,
+      0,
+      0
+    );
+    draftRef.current = draftDate.getTime();
+    return () => {
+      draftRef.current = null;
+    };
+  }, [selectedDay, hour, minute, draftRef]);
 
   const today = useMemo(() => {
     const d = new Date();

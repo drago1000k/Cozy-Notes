@@ -1,12 +1,16 @@
 import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, PenLine, Palette, Bold, Italic, Underline, Mic, MicOff, Check, Plus, Bell } from 'lucide-react';
+import { X, PenLine, Palette, Bold, Italic, Underline, Mic, MicOff, Check, Plus, Bell, ImagePlus, Loader2 } from 'lucide-react';
 import { buildDictationAppend, formatDictationTranscript } from '../utils/dictationFormat';
 import {
   sanitizeNoteHtml,
   plainTextToNoteHtml,
   writeCleanSelectionToClipboard,
 } from '../utils/sanitizeNoteHtml';
+import {
+  uploadNoteImage,
+  MAX_IMAGES_PER_NOTE,
+} from '../utils/imageUpload';
 import InlineDateTimePicker from './InlineDateTimePicker';
 import {
   getPresetReminderEpoch,
@@ -113,10 +117,17 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
       ? editNote.reminderAt
       : null
   );
+  const [images, setImages] = useState(() =>
+    editNote && Array.isArray(editNote.images) ? editNote.images.slice(0, MAX_IMAGES_PER_NOTE) : []
+  );
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [imageError, setImageError] = useState('');
   const [formats, setFormats] = useState({ bold: false, italic: false, underline: false });
   const [isPointerDownOnBackdrop, setIsPointerDownOnBackdrop] = useState(false);
   const [isReminderOpen, setIsReminderOpen] = useState(false);
   const [backdropNudge, setBackdropNudge] = useState(0);
+  const reminderDraftRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   const [initSnap] = useState(() => ({
     title: editNote ? editNote.title || '' : '',
@@ -126,6 +137,9 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
       editNote?.type === 'checklist' && Array.isArray(editNote.items)
         ? editNote.items.map((it) => ({ text: (it.text || '').trim(), checked: Boolean(it.checked) })).filter((it) => it.text !== '')
         : []
+    ),
+    imagesKey: JSON.stringify(
+      editNote && Array.isArray(editNote.images) ? editNote.images.map((img) => img.url) : []
     ),
     colorIndex: editNote && editNote.colorIndex !== undefined ? editNote.colorIndex : 0,
     reminderAt:
@@ -242,8 +256,57 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
     }
   };
 
-  // Intercept paste, sanitize HTML down to clean B/I/U + line breaks, enforce 1000-char limit
+  const handleImageFiles = async (fileList) => {
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (files.length === 0) return;
+
+    const slotsLeft = MAX_IMAGES_PER_NOTE - images.length;
+    if (slotsLeft <= 0) {
+      setImageError(`You can attach up to ${MAX_IMAGES_PER_NOTE} images per note.`);
+      return;
+    }
+
+    setImageError('');
+    setIsUploadingImage(true);
+    try {
+      const toUpload = files.slice(0, slotsLeft);
+      const uploaded = [];
+      for (const file of toUpload) {
+        const entry = await uploadNoteImage(file);
+        uploaded.push(entry);
+      }
+      if (uploaded.length > 0) {
+        setImages((prev) => [...prev, ...uploaded].slice(0, MAX_IMAGES_PER_NOTE));
+      }
+      if (files.length > slotsLeft) {
+        setImageError(`Only ${MAX_IMAGES_PER_NOTE} images are allowed per note.`);
+      }
+    } catch (err) {
+      setImageError(err?.message || 'Failed to attach image.');
+    } finally {
+      setIsUploadingImage(false);
+    }
+  };
+
+  const handleRemoveImage = (imgId) => {
+    setImages((prev) => prev.filter((img) => img.id !== imgId));
+    setImageError('');
+  };
+
+  // Intercept paste: handle clipboard image files first, otherwise sanitize HTML cleanly
   const handleEditorPaste = (e) => {
+    const clipboardItems = Array.from(e.clipboardData?.items || []);
+    const imageFiles = clipboardItems
+      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      .map((item) => item.getAsFile())
+      .filter(Boolean);
+
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      handleImageFiles(imageFiles);
+      return;
+    }
+
     const editor = editorRef.current;
     if (!editor) return;
     e.preventDefault();
@@ -379,11 +442,19 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
   const handleSubmit = () => {
     if (!canSubmit) return;
 
+    // Auto-commit pending inline Reminder picker draft if user clicked Pin/Save directly
+    const effectiveReminderAt =
+      isReminderOpen &&
+      typeof reminderDraftRef.current === 'number' &&
+      Number.isFinite(reminderDraftRef.current)
+        ? reminderDraftRef.current
+        : reminderAt;
+
     // Preserve reminderFired if editing without changing the timestamp;
     // reset to false when setting a new reminder or clearing it.
-    const reminderChanged = (editNote?.reminderAt ?? null) !== (reminderAt ?? null);
+    const reminderChanged = (editNote?.reminderAt ?? null) !== (effectiveReminderAt ?? null);
     const nextReminderFired =
-      reminderAt === null
+      effectiveReminderAt === null
         ? false
         : reminderChanged
         ? false
@@ -391,7 +462,7 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
 
     // Non-intrusively request browser Notification permission when saving a reminder
     if (
-      reminderAt !== null &&
+      effectiveReminderAt !== null &&
       typeof window !== 'undefined' &&
       'Notification' in window &&
       Notification.permission === 'default'
@@ -404,8 +475,9 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
     }
 
     const reminderPayload = {
-      reminderAt: reminderAt ?? null,
+      reminderAt: effectiveReminderAt ?? null,
       reminderFired: nextReminderFired,
+      images,
     };
 
     if (noteType === 'checklist') {
@@ -658,11 +730,13 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
       ? cleanedChecklistItems.map((it) => ({ text: it.text, checked: Boolean(it.checked) }))
       : []
   );
+  const currentImagesKey = JSON.stringify(images.map((img) => img.url));
   const currentTextSanitized = noteType === 'note' ? sanitizeNoteHtml(text) : '';
   const isDirty =
     title !== initSnap.title ||
     colorIndex !== initSnap.colorIndex ||
     noteType !== initSnap.noteType ||
+    currentImagesKey !== initSnap.imagesKey ||
     (reminderAt ?? null) !== (initSnap.reminderAt ?? null) ||
     (noteType === 'checklist'
       ? currentItemsKey !== initSnap.itemsKey
@@ -871,8 +945,60 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
                     )}
                   </div>
 
-                  {/* Right: Mic button paired tightly with compact VI | EN pill */}
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  {/* Right: Image attach + Mic button + compact VI | EN pill */}
+                  <div className="flex items-center gap-1 shrink-0">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      multiple
+                      className="hidden"
+                      onChange={(e) => {
+                        handleImageFiles(e.target.files);
+                        e.target.value = '';
+                      }}
+                    />
+                    <motion.button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={isUploadingImage || images.length >= MAX_IMAGES_PER_NOTE}
+                      whileHover={
+                        !isUploadingImage && images.length < MAX_IMAGES_PER_NOTE
+                          ? { scale: 1.08 }
+                          : undefined
+                      }
+                      whileTap={
+                        !isUploadingImage && images.length < MAX_IMAGES_PER_NOTE
+                          ? { scale: 0.92 }
+                          : undefined
+                      }
+                      title={
+                        images.length >= MAX_IMAGES_PER_NOTE
+                          ? `Max ${MAX_IMAGES_PER_NOTE} images attached`
+                          : 'Attach image (or Ctrl+V)'
+                      }
+                      aria-label="Attach image"
+                      className="rounded-full flex items-center justify-center transition-colors touch-manipulation"
+                      style={{
+                        background: color.track,
+                        border: `1px solid ${color.accent}28`,
+                        cursor:
+                          isUploadingImage || images.length >= MAX_IMAGES_PER_NOTE
+                            ? 'not-allowed'
+                            : 'pointer',
+                        opacity:
+                          isUploadingImage || images.length >= MAX_IMAGES_PER_NOTE ? 0.45 : 1,
+                        width: 28,
+                        height: 28,
+                      }}
+                    >
+                      {isUploadingImage ? (
+                        <Loader2 size={14} color={color.accent} className="animate-spin" />
+                      ) : (
+                        <ImagePlus size={14} color={color.accent} />
+                      )}
+                    </motion.button>
+
                     <motion.button
                       type="button"
                       onClick={handleVoiceToggle}
@@ -1102,6 +1228,67 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
                 )}
               </AnimatePresence>
 
+              {/* Compact attached image thumbnail strip (flat on modal pastel surface) */}
+              {(images.length > 0 || isUploadingImage || imageError) && (
+                <div className="mt-2 pt-2" style={{ borderTop: `1px solid ${color.accent}18` }}>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <span
+                      className="text-xs font-semibold font-['Nunito']"
+                      style={{ color: color.accent }}
+                    >
+                      Images ({images.length}/{MAX_IMAGES_PER_NOTE})
+                    </span>
+                    {isUploadingImage && (
+                      <span
+                        className="inline-flex items-center gap-1 text-xs font-semibold font-['Nunito']"
+                        style={{ color: '#524943' }}
+                      >
+                        <Loader2 size={12} className="animate-spin" />
+                        Uploading…
+                      </span>
+                    )}
+                  </div>
+                  {images.length > 0 && (
+                    <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                      {images.map((img) => (
+                        <div
+                          key={img.id || img.url}
+                          className="relative shrink-0 w-14 h-14 rounded-lg overflow-hidden"
+                          style={{ border: `1px solid ${color.accent}35` }}
+                        >
+                          <img
+                            src={img.url}
+                            alt="Note attachment preview"
+                            className="w-full h-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveImage(img.id)}
+                            aria-label="Remove image"
+                            title="Remove image"
+                            className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full flex items-center justify-center border-0 cursor-pointer touch-manipulation"
+                            style={{
+                              background: 'rgba(15, 16, 28, 0.72)',
+                              color: '#FFFFFF',
+                            }}
+                          >
+                            <X size={11} strokeWidth={2.8} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {imageError && (
+                    <p
+                      className="text-xs font-semibold font-['Nunito'] mt-1 m-0"
+                      style={{ color: '#991B1B' }}
+                    >
+                      ⚠ {imageError}
+                    </p>
+                  )}
+                </div>
+              )}
+
               {/* Character count (text mode) or item count (checklist mode) */}
               <div className="flex justify-end items-center mt-1.5">
                 {noteType === 'checklist' ? (
@@ -1224,6 +1411,7 @@ export default function NewNoteModal({ onClose, onAdd, onUpdate, editNote }) {
                   <InlineDateTimePicker
                     value={reminderAt}
                     color={color}
+                    draftRef={reminderDraftRef}
                     onDone={(epochMs) => {
                       setReminderAt(epochMs);
                       setIsReminderOpen(false);

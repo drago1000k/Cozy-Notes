@@ -12,6 +12,7 @@ import AuthScreen from './components/AuthScreen';
 import ArchiveModal from './components/ArchiveModal';
 import ReminderAlertModal from './components/ReminderAlertModal';
 import ReportModal from './components/ReportModal';
+import ImageLightbox from './components/ImageLightbox';
 import {
   toggleRainSound,
   playSplash,
@@ -20,6 +21,7 @@ import {
   playAlarm,
   playNewNoteSound,
   playReminderChime,
+  setLofiDucked,
 } from './utils/audio';
 import {
   isReminderDue,
@@ -29,7 +31,25 @@ import {
 import { getAiResponse } from './utils/aiResponse';
 import { useAuth } from './context/AuthContext';
 import { useFirestoreSync } from './hooks/useFirestoreSync';
-import { LogOut, MoreHorizontal, Trash2, Bell, Check, X, MessageSquarePlus } from 'lucide-react';
+import { LogOut, MoreHorizontal, Trash2, Bell, Check, X, MessageSquarePlus, Search } from 'lucide-react';
+
+const FILTER_NOTE_COLORS = [
+  { index: 0, bg: '#fef3c7', accent: '#B45309', label: 'Amber' },
+  { index: 1, bg: '#fce7f3', accent: '#BE185D', label: 'Pink' },
+  { index: 2, bg: '#d1fae5', accent: '#047857', label: 'Mint' },
+  { index: 3, bg: '#dbeafe', accent: '#1D4ED8', label: 'Sky' },
+  { index: 4, bg: '#ede9fe', accent: '#6D28D9', label: 'Lavender' },
+  { index: 5, bg: '#fee2e2', accent: '#B91C1C', label: 'Rose' },
+  { index: 6, bg: '#fef9c3', accent: '#A16207', label: 'Yellow' },
+  { index: 7, bg: '#e0f2fe', accent: '#0369A1', label: 'Cyan' },
+];
+
+const ALARM_REPEAT_MS = 2800;
+const ALARM_AUTO_STOP_MS = 60000;
+
+function stripHtmlTags(html) {
+  return (html || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ');
+}
 
 function formatDate() {
   return new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -70,6 +90,13 @@ export default function App() {
   const [showReportModal, setShowReportModal] = useState(false);
   const [showOverflowMenu, setShowOverflowMenu] = useState(false);
   const [showRemindersPopover, setShowRemindersPopover] = useState(false);
+  const [showSearchPopover, setShowSearchPopover] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterType, setFilterType] = useState('all'); // 'all' | 'reminders' | 'checklist' | 'images'
+  const [filterColor, setFilterColor] = useState(null);
+  const [lightboxState, setLightboxState] = useState({ isOpen: false, images: [], index: 0 });
+  const [alarmMuted, setAlarmMuted] = useState(false);
+  const [alarmTimedOut, setAlarmTimedOut] = useState(false);
   const [alertQueue, setAlertQueue] = useState([]);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [noteSpawnPulse, setNoteSpawnPulse] = useState(0);
@@ -80,6 +107,9 @@ export default function App() {
   const maxZIndexRef = useRef(20);
   const overflowMenuRef = useRef(null);
   const remindersPopoverRef = useRef(null);
+  const searchPopoverRef = useRef(null);
+  const searchInputRef = useRef(null);
+  const lastAlertNoteIdRef = useRef(null);
   const notifiedKeysRef = useRef(new Set());
   const notesLatestRef = useRef(notes);
   useEffect(() => {
@@ -160,12 +190,21 @@ export default function App() {
       if (remindersPopoverRef.current && !remindersPopoverRef.current.contains(e.target)) {
         setShowRemindersPopover(false);
       }
+      if (searchPopoverRef.current && !searchPopoverRef.current.contains(e.target)) {
+        setShowSearchPopover(false);
+      }
     };
-    if (showOverflowMenu || showRemindersPopover) {
+    if (showOverflowMenu || showRemindersPopover || showSearchPopover) {
       document.addEventListener('mousedown', handleClickOutside);
     }
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [showOverflowMenu, showRemindersPopover]);
+  }, [showOverflowMenu, showRemindersPopover, showSearchPopover]);
+
+  useEffect(() => {
+    if (showSearchPopover) {
+      requestAnimationFrame(() => searchInputRef.current?.focus());
+    }
+  }, [showSearchPopover]);
 
   // ── Batch 3: Reminder Trigger Engine (12s interval + visibilitychange + focus) ──
   useEffect(() => {
@@ -196,8 +235,6 @@ export default function App() {
       }
 
       if (newlyDue.length > 0) {
-        playReminderChime();
-
         if (
           typeof document !== 'undefined' &&
           document.hidden &&
@@ -328,6 +365,12 @@ export default function App() {
         mobileOrder: maxOrder + 1,
         ...(extra.type ? { type: extra.type } : {}),
         ...(Array.isArray(extra.items) ? { items: extra.items } : {}),
+        ...(typeof extra.reminderAt === 'number' && Number.isFinite(extra.reminderAt)
+          ? { reminderAt: extra.reminderAt, reminderFired: Boolean(extra.reminderFired) }
+          : {}),
+        ...(Array.isArray(extra.images) && extra.images.length > 0
+          ? { images: extra.images }
+          : {}),
       };
       return [...prev, newNote];
     });
@@ -501,10 +544,91 @@ export default function App() {
   }, [activeNotes, alertQueue]);
 
   const currentAlertNote = validAlertQueueNotes[0] || null;
+  const currentAlertNoteId = currentAlertNote?.id || null;
+
+  // Reset mute & 60s timeout cleanly when a different reminder enters the head of the queue
+  useEffect(() => {
+    if (currentAlertNoteId !== lastAlertNoteIdRef.current) {
+      lastAlertNoteIdRef.current = currentAlertNoteId;
+      setAlarmMuted(false);
+      setAlarmTimedOut(false);
+    }
+  }, [currentAlertNoteId]);
+
+  // Continuous looping reminder alarm (~2.8s) + 60s auto-stop + Lofi audio ducking
+  useEffect(() => {
+    const shouldRing = Boolean(currentUser && currentAlertNoteId && !alarmMuted && !alarmTimedOut);
+    if (!shouldRing) {
+      setLofiDucked(false);
+      return;
+    }
+
+    setLofiDucked(true);
+    playReminderChime();
+    const repeatId = setInterval(() => {
+      playReminderChime();
+    }, ALARM_REPEAT_MS);
+
+    const stopTimeoutId = setTimeout(() => {
+      clearInterval(repeatId);
+      setLofiDucked(false);
+      setAlarmTimedOut(true);
+    }, ALARM_AUTO_STOP_MS);
+
+    return () => {
+      clearInterval(repeatId);
+      clearTimeout(stopTimeoutId);
+      setLofiDucked(false);
+    };
+  }, [currentUser, currentAlertNoteId, alarmMuted, alarmTimedOut]);
+
+  const hasActiveFilter = Boolean(
+    searchQuery.trim() || filterType !== 'all' || filterColor !== null
+  );
+
+  const filteredActiveNotes = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return activeNotes.filter((n) => {
+      if (filterType === 'reminders') {
+        const hasRem = !n.done && typeof n.reminderAt === 'number' && Number.isFinite(n.reminderAt);
+        if (!hasRem) return false;
+      } else if (filterType === 'checklist') {
+        if (n.type !== 'checklist') return false;
+      } else if (filterType === 'images') {
+        if (!Array.isArray(n.images) || n.images.length === 0) return false;
+      }
+
+      if (filterColor !== null && n.colorIndex !== filterColor) {
+        return false;
+      }
+
+      if (query) {
+        const titleMatch = (n.title || '').toLowerCase().includes(query);
+        const bodyMatch = stripHtmlTags(n.text).toLowerCase().includes(query);
+        const checklistMatch = Array.isArray(n.items)
+          ? n.items.some((it) => (it.text || '').toLowerCase().includes(query))
+          : false;
+        if (!titleMatch && !bodyMatch && !checklistMatch) return false;
+      }
+
+      return true;
+    });
+  }, [activeNotes, searchQuery, filterType, filterColor]);
+
+  const handleClearFilters = useCallback(() => {
+    setSearchQuery('');
+    setFilterType('all');
+    setFilterColor(null);
+  }, []);
+
+  const handleOpenLightbox = useCallback((images, index = 0) => {
+    if (!Array.isArray(images) || images.length === 0) return;
+    setLightboxState({ isOpen: true, images, index });
+  }, []);
 
   // Sort active notes for mobile view by mobileOrder (falling back to array index)
   const mobileBaseNotes = useMemo(() => {
-    return activeNotes
+    return filteredActiveNotes
       .map((note, idx) => ({
         note,
         order: typeof note.mobileOrder === 'number' ? note.mobileOrder : idx,
@@ -512,7 +636,7 @@ export default function App() {
       }))
       .sort((a, b) => (a.order !== b.order ? a.order - b.order : a.idx - b.idx))
       .map((entry) => entry.note);
-  }, [activeNotes]);
+  }, [filteredActiveNotes]);
 
   const mobileOrderedNotes = useMemo(() => {
     if (!localMobileOrder) return mobileBaseNotes;
@@ -536,13 +660,18 @@ export default function App() {
   }, []);
 
   const handleMobileReorderEnd = useCallback(() => {
+    if (hasActiveFilter) {
+      localMobileOrderRef.current = null;
+      setLocalMobileOrder(null);
+      return;
+    }
     const finalIds = localMobileOrderRef.current;
     localMobileOrderRef.current = null;
     setLocalMobileOrder(null);
     if (finalIds) {
       handleCommitMobileOrder(finalIds);
     }
-  }, [handleCommitMobileOrder]);
+  }, [handleCommitMobileOrder, hasActiveFilter]);
 
   const [magicalParticles, setMagicalParticles] = useState([]);
   useEffect(() => {
@@ -651,6 +780,167 @@ export default function App() {
               <span className="text-xs font-semibold font-['Nunito'] tabular-nums">
                 {doneCount}/{activeNotes.length} done
               </span>
+            </div>
+
+            {/* Search & Filter Toggle + Compact Popover (Desktop & Mobile) */}
+            <div className="relative" ref={searchPopoverRef}>
+              <button
+                type="button"
+                onClick={() => setShowSearchPopover((v) => !v)}
+                className="relative flex items-center justify-center w-8 h-8 rounded-full cursor-pointer transition-colors duration-300 touch-manipulation"
+                style={{
+                  background: hasActiveFilter ? '#F4CB78' : 'var(--color-pill-bg)',
+                  border: hasActiveFilter
+                    ? '1px solid #B45309'
+                    : '1px solid var(--color-pill-border)',
+                  color: hasActiveFilter ? '#2B1D0E' : 'var(--color-nav-text)',
+                }}
+                title="Search & filter notes"
+                aria-label="Search and filter notes"
+                aria-expanded={showSearchPopover}
+              >
+                <Search size={14} />
+              </button>
+
+              <AnimatePresence>
+                {showSearchPopover && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                    transition={{ duration: 0.15 }}
+                    className="fixed md:absolute left-3 right-3 md:left-auto md:right-0 top-[56px] md:top-auto md:mt-2 md:w-[336px] max-w-[calc(100vw-24px)] rounded-xl backdrop-blur-md p-3 z-50"
+                    style={{
+                      background: 'var(--color-menu-bg)',
+                      border: '1px solid var(--color-nav-border)',
+                      color: 'var(--color-nav-text)',
+                      boxShadow: '0 16px 36px rgba(10, 11, 20, 0.32)',
+                    }}
+                  >
+                    {/* Search Input (text-base on mobile prevents iOS Safari auto-zoom) */}
+                    <div className="relative mb-2.5">
+                      <Search
+                        size={14}
+                        className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        style={{ color: 'var(--color-nav-muted)' }}
+                      />
+                      <input
+                        ref={searchInputRef}
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search notes…"
+                        aria-label="Search notes"
+                        className="w-full pl-8 pr-7 py-1.5 rounded-lg text-base md:text-xs font-semibold font-['Nunito'] outline-none"
+                        style={{
+                          background: 'var(--color-pill-bg)',
+                          border: '1px solid var(--color-pill-border)',
+                          color: 'var(--color-nav-text)',
+                        }}
+                      />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          aria-label="Clear search"
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center bg-transparent border-0 cursor-pointer"
+                          style={{ color: 'var(--color-nav-muted)' }}
+                        >
+                          <X size={12} />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Quick filter chips — single balanced horizontal row (no orphan wrapping) */}
+                    <div className="flex items-center gap-1.5 mb-2.5">
+                      {[
+                        { id: 'all', label: 'All' },
+                        { id: 'reminders', label: 'Reminders' },
+                        { id: 'checklist', label: 'Checklist' },
+                        { id: 'images', label: 'Images' },
+                      ].map((chip) => {
+                        const active = filterType === chip.id;
+                        return (
+                          <button
+                            key={chip.id}
+                            type="button"
+                            onClick={() => setFilterType(chip.id)}
+                            aria-pressed={active}
+                            className="flex-1 text-center text-xs font-bold font-['Nunito'] px-2.5 py-1.5 rounded-full cursor-pointer border-0 touch-manipulation transition-colors whitespace-nowrap"
+                            style={{
+                              background: active ? '#F4CB78' : 'var(--color-pill-bg)',
+                              color: active ? '#2B1D0E' : 'var(--color-nav-text)',
+                            }}
+                          >
+                            {chip.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Note Color row: Color label left, 8 dots evenly spaced, Clear link right when active */}
+                    <div
+                      className="flex items-center gap-2 pt-2.5 border-t"
+                      style={{ borderColor: 'var(--color-pill-border)' }}
+                    >
+                      <span
+                        className="text-xs font-semibold font-['Nunito'] shrink-0"
+                        style={{ color: 'var(--color-nav-muted)' }}
+                      >
+                        Color
+                      </span>
+                      <div className="flex-1 flex items-center justify-between gap-1">
+                        {FILTER_NOTE_COLORS.map((c) => {
+                          const active = filterColor === c.index;
+                          return (
+                            <button
+                              key={c.index}
+                              type="button"
+                              onClick={() => setFilterColor((prev) => (prev === c.index ? null : c.index))}
+                              title={c.label}
+                              aria-label={`Filter by ${c.label}`}
+                              aria-pressed={active}
+                              className="w-5 h-5 rounded-full flex items-center justify-center cursor-pointer touch-manipulation p-0 shrink-0 transition-transform active:scale-90"
+                              style={{
+                                background: c.bg,
+                                border: active ? `2px solid ${c.accent}` : `1px solid ${c.accent}70`,
+                                boxShadow: active ? `0 0 0 2px ${c.bg}` : 'none',
+                              }}
+                            >
+                              {active && (
+                                <span
+                                  className="w-2 h-2 rounded-full"
+                                  style={{ background: c.accent }}
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {hasActiveFilter && (
+                        <button
+                          type="button"
+                          onClick={handleClearFilters}
+                          className="text-xs font-bold font-['Nunito'] bg-transparent border-0 p-0 cursor-pointer underline touch-manipulation shrink-0 whitespace-nowrap"
+                          style={{ color: 'var(--color-nav-text)' }}
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Active filter count line when filtering */}
+                    {hasActiveFilter && (
+                      <div
+                        className="mt-2 text-xs font-semibold font-['Nunito'] tabular-nums text-center"
+                        style={{ color: 'var(--color-nav-muted)' }}
+                      >
+                        Showing {filteredActiveNotes.length} of {activeNotes.length} notes
+                      </div>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
 
             {/* Reminders Bell (desktop Top Bar) & shared popover */}
@@ -942,11 +1232,36 @@ export default function App() {
             doneNotes={doneCount}
             isMobile={isMobile}
           >
+            {/* Subtle active filter indicator chip above board when filtering */}
+            {hasActiveFilter && (
+              <div
+                className="fixed left-1/2 -translate-x-1/2 top-[56px] md:top-[64px] z-30 inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold font-['Nunito'] backdrop-blur-md"
+                style={{
+                  background: 'var(--color-menu-bg)',
+                  border: '1px solid var(--color-nav-border)',
+                  color: 'var(--color-nav-text)',
+                  boxShadow: '0 4px 14px rgba(10, 11, 20, 0.2)',
+                }}
+              >
+                <span className="tabular-nums">
+                  Showing {filteredActiveNotes.length} of {activeNotes.length} notes
+                </span>
+                <button
+                  type="button"
+                  onClick={handleClearFilters}
+                  className="text-xs font-bold font-['Nunito'] bg-transparent border-0 p-0 cursor-pointer underline touch-manipulation"
+                  style={{ color: 'var(--color-nav-text)' }}
+                >
+                  Clear
+                </button>
+              </div>
+            )}
+
             {isMobile ? (
               <Reorder.Group
                 axis="y"
                 values={mobileOrderedIds}
-                onReorder={handleMobileReorderPreview}
+                onReorder={hasActiveFilter ? () => {} : handleMobileReorderPreview}
                 className="flex flex-col gap-3 list-none m-0 p-0"
               >
                 <AnimatePresence>
@@ -957,6 +1272,7 @@ export default function App() {
                       whiteboardRef={whiteboardRef}
                       boardScale={boardScale}
                       isMobile={true}
+                      disableReorder={hasActiveFilter}
                       onDelete={handleDelete}
                       onToggleDone={handleToggleDone}
                       onToggleChecklistItem={handleToggleChecklistItem}
@@ -965,13 +1281,14 @@ export default function App() {
                       onArchive={handleArchive}
                       onEditRequest={handleEditRequest}
                       onMobileDragEnd={handleMobileReorderEnd}
+                      onOpenLightbox={handleOpenLightbox}
                     />
                   ))}
                 </AnimatePresence>
               </Reorder.Group>
             ) : (
               <AnimatePresence>
-                {activeNotes.map((note) => (
+                {filteredActiveNotes.map((note) => (
                   <StickyNote
                     key={note.id}
                     note={note}
@@ -985,6 +1302,7 @@ export default function App() {
                     onInteract={bringToFront}
                     onArchive={handleArchive}
                     onEditRequest={handleEditRequest}
+                    onOpenLightbox={handleOpenLightbox}
                   />
                 ))}
               </AnimatePresence>
@@ -1037,12 +1355,22 @@ export default function App() {
         currentMood={currentMood}
       />
 
+      <ImageLightbox
+        isOpen={lightboxState.isOpen}
+        images={lightboxState.images}
+        index={lightboxState.index}
+        onClose={() => setLightboxState((prev) => ({ ...prev, isOpen: false }))}
+        onChangeIndex={(nextIdx) => setLightboxState((prev) => ({ ...prev, index: nextIdx }))}
+      />
+
       {/* Single Queued React Portal Reminder Alert Modal */}
       <ReminderAlertModal
         note={currentAlertNote}
         nowMs={nowTick}
         queueIndex={0}
         queueTotal={validAlertQueueNotes.length}
+        isMuted={alarmMuted}
+        onToggleMute={() => setAlarmMuted((m) => !m)}
         onDone={handleReminderDone}
         onSnooze={handleReminderSnooze}
         onDismiss={handleReminderDismiss}
