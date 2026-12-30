@@ -25,6 +25,10 @@ function localApiMiddleware() {
         'CLOUDINARY_API_SECRET',
         'FIREBASE_PROJECT_ID',
         'VITE_FIREBASE_PROJECT_ID',
+        'TURNSTILE_SECRET_KEY',
+        'GMAIL_USER',
+        'GMAIL_APP_PASSWORD',
+        'OTP_SIGNING_SECRET',
       ]) {
         const cleaned = sanitizeEnvValue(env[key])
         if (cleaned && !process.env[key]) {
@@ -35,6 +39,9 @@ function localApiMiddleware() {
       const routes = {
         '/api/delete-image': 'api/delete-image.js',
         '/api/report': 'api/report.js',
+        '/api/verify-turnstile': 'api/verify-turnstile.js',
+        '/api/send-signup-code': 'api/send-signup-code.js',
+        '/api/verify-signup-code': 'api/verify-signup-code.js',
       }
 
       server.middlewares.use(async (req, res, next) => {

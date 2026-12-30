@@ -15,6 +15,7 @@ export default function InteractiveFoxAvatar({
   mode = 'idle',
   caretProgress = 0,
   caretTick = 0,
+  compact = false,
 }) {
   const svgRef = useRef(null);
   const headRef = useRef(null);
@@ -165,7 +166,11 @@ export default function InteractiveFoxAvatar({
   return (
     <div
       aria-hidden="true"
-      className="mx-auto mb-2.5 w-[86px] h-[86px] sm:w-[96px] sm:h-[96px] rounded-full overflow-hidden select-none shrink-0"
+      className={`mx-auto rounded-full overflow-hidden select-none shrink-0 ${
+        compact
+          ? 'mb-1.5 w-[72px] h-[72px] sm:w-[78px] sm:h-[78px]'
+          : 'mb-2.5 w-[86px] h-[86px] sm:w-[96px] sm:h-[96px]'
+      }`}
       style={{
         background: 'linear-gradient(180deg, #F3E6D3 0%, #EAD6BC 100%)',
         border: '2px solid #C9B49A',

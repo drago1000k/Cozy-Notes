@@ -118,6 +118,7 @@ export default async function handler(req, res) {
   }
 
   const title = truncateText(body.title, 120);
+  const username = truncateText(body.username, 40);
 
   const rawReplyEmail = typeof body.replyEmail === 'string' ? body.replyEmail.trim() : '';
   let replyEmail = '';
@@ -145,6 +146,7 @@ export default async function handler(req, res) {
   const safeTypeLabel = escapeHtml(typeLabel);
   const safeTitle = title ? escapeHtml(title) : '<em>(No summary provided)</em>';
   const safeMessage = escapeHtml(message).replace(/\r?\n/g, '<br />');
+  const safeUsername = username ? escapeHtml(username) : '<em>Not provided</em>';
   const safeReplyEmail = replyEmail ? escapeHtml(replyEmail) : '<em>Not provided</em>';
   const safeTimestamp = escapeHtml(new Date().toISOString());
 
@@ -176,6 +178,7 @@ export default async function handler(req, res) {
       <h2 style="margin:0 0 14px;font-size:18px;line-height:1.35;color:#2b2118;">${safeTitle}</h2>
       <div style="font-size:14px;line-height:1.6;color:#2b2118;white-space:normal;">${safeMessage}</div>
       <hr style="border:none;border-top:1px solid #e5ddd2;margin:16px 0;" />
+      <p style="margin:0 0 4px;font-size:13px;color:#5c544e;"><strong>Username:</strong> ${safeUsername}</p>
       <p style="margin:0 0 4px;font-size:13px;color:#5c544e;"><strong>Reply email:</strong> ${safeReplyEmail}</p>
       <p style="margin:0;font-size:12px;color:#6e655e;"><strong>Submitted:</strong> ${safeTimestamp}</p>
       ${diagnosticsHtml}

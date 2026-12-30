@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { 
   createUserWithEmailAndPassword, 
   signInWithEmailAndPassword, 
@@ -6,9 +6,12 @@ import {
   onAuthStateChanged,
   signInWithPopup,
   signInWithRedirect,
-  getRedirectResult
+  getRedirectResult,
+  sendPasswordResetEmail
 } from 'firebase/auth';
-import { auth, googleProvider } from '../firebase';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { auth, db, googleProvider } from '../firebase';
+import { fetchUserProfile, claimOrUpdateUsername } from '../utils/usernameService';
 
 const AuthContext = createContext();
 
@@ -21,6 +24,62 @@ export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState('');
+  const [profile, setProfile] = useState(null);
+  const [profileUidLoaded, setProfileUidLoaded] = useState(null);
+  const [isCompletingSignup, setIsCompletingSignup] = useState(false);
+
+  const loadProfileForUid = useCallback(async (uid) => {
+    if (!uid) {
+      setProfile(null);
+      setProfileUidLoaded(null);
+      return null;
+    }
+    try {
+      const data = await fetchUserProfile(uid);
+      setProfile(data || null);
+      setProfileUidLoaded(uid);
+      return data || null;
+    } catch {
+      setProfile(null);
+      setProfileUidLoaded(uid);
+      return null;
+    }
+  }, []);
+
+  const refreshProfile = useCallback(() => {
+    if (!currentUser?.uid) return Promise.resolve(null);
+    return loadProfileForUid(currentUser.uid);
+  }, [currentUser, loadProfileForUid]);
+
+  async function registerWithProfile({ email, password, username, markEmailVerified = false }) {
+    // Keep profileLoading true across account creation + Firestore profile transaction
+    // so the Profile Completion Modal never flashes during a normal Sign-Up.
+    setIsCompletingSignup(true);
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      const claimed = await claimOrUpdateUsername({
+        user: cred.user,
+        newUsername: username,
+        oldUsername: null,
+        acceptTerms: true,
+        markEmailVerified,
+      });
+      setProfile({
+        username: claimed.username,
+        email: claimed.email,
+        termsAcceptedAt: new Date(),
+        ...(markEmailVerified ? { emailVerifiedAt: new Date() } : {}),
+      });
+      setProfileUidLoaded(cred.user.uid);
+      return cred;
+    } finally {
+      setIsCompletingSignup(false);
+    }
+  }
+
+  function sendPasswordReset(email) {
+    return sendPasswordResetEmail(auth, email);
+  }
 
   function register(email, password) {
     return createUserWithEmailAndPassword(auth, email, password);
@@ -99,14 +158,46 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
+  // Real-time Firestore listener for users/{uid} so sign-up & edits sync immediately
+  useEffect(() => {
+    if (!currentUser?.uid) {
+      return;
+    }
+    const uid = currentUser.uid;
+    const unsubscribe = onSnapshot(
+      doc(db, 'users', uid),
+      (snap) => {
+        setProfile(snap.exists() ? snap.data() || null : null);
+        setProfileUidLoaded(uid);
+      },
+      () => {
+        setProfile(null);
+        setProfileUidLoaded(uid);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [currentUser?.uid]);
+
+  const effectiveProfile = currentUser?.uid && profileUidLoaded === currentUser.uid ? profile : null;
+  const profileLoading = Boolean(
+    currentUser?.uid && (isCompletingSignup || profileUidLoaded !== currentUser.uid)
+  );
+
   const value = {
     currentUser,
     authLoading: loading,
+    profile: effectiveProfile,
+    profileLoading,
+    refreshProfile,
+    setProfile,
     authError,
     clearAuthError: () => setAuthError(''),
     login,
     register,
+    registerWithProfile,
     loginWithGoogle,
+    sendPasswordReset,
     logout
   };
 

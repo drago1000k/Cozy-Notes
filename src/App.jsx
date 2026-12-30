@@ -13,6 +13,9 @@ import ArchiveModal from './components/ArchiveModal';
 import ReminderAlertModal from './components/ReminderAlertModal';
 import ReportModal from './components/ReportModal';
 import ImageLightbox from './components/ImageLightbox';
+import ProfileCompletionModal from './components/ProfileCompletionModal';
+import ProfileModal from './components/ProfileModal';
+import { validateUsernameFormat } from './utils/usernameService';
 import {
   toggleRainSound,
   playSplash,
@@ -35,7 +38,7 @@ import {
 import { getAiResponse } from './utils/aiResponse';
 import { useAuth } from './context/AuthContext';
 import { useFirestoreSync } from './hooks/useFirestoreSync';
-import { LogOut, MoreHorizontal, Trash2, Bell, Check, X, MessageSquarePlus, Search } from 'lucide-react';
+import { LogOut, MoreHorizontal, Trash2, Bell, Check, X, MessageSquarePlus, Search, User } from 'lucide-react';
 
 const FILTER_NOTE_COLORS = [
   { index: 0, bg: '#fef3c7', accent: '#B45309', label: 'Amber' },
@@ -86,12 +89,13 @@ function getRandomNotePosition(viewportEl, scale = 1) {
 }
 
 export default function App() {
-  const { currentUser, logout } = useAuth();
+  const { currentUser, profile, profileLoading, refreshProfile, sendPasswordReset, logout } = useAuth();
   const { notes, setNotes, moodState, setMoodState, loading, isLoaded } = useFirestoreSync();
 
   const [showModal, setShowModal] = useState(false);
   const [showArchiveModal, setShowArchiveModal] = useState(false);
   const [showReportModal, setShowReportModal] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
   const [showOverflowMenu, setShowOverflowMenu] = useState(false);
   const [showRemindersPopover, setShowRemindersPopover] = useState(false);
   const [showSearchPopover, setShowSearchPopover] = useState(false);
@@ -178,13 +182,13 @@ export default function App() {
   useEffect(() => {
     const handler = (e) => {
       const tag = document.activeElement?.tagName;
-      if (e.key === 'n' && !showModal && !showReportModal && tag !== 'TEXTAREA' && tag !== 'INPUT') {
+      if (e.key === 'n' && !showModal && !showReportModal && !showProfileModal && tag !== 'TEXTAREA' && tag !== 'INPUT') {
         setShowModal(true);
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [showModal, showReportModal]);
+  }, [showModal, showReportModal, showProfileModal]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -566,6 +570,20 @@ export default function App() {
       .filter((n) => n && !n.done && n.reminderAt && !n.reminderFired);
   }, [activeNotes, alertQueue]);
 
+  const needsProfileCompletion = Boolean(
+    currentUser &&
+      !profileLoading &&
+      (!profile?.username || Boolean(validateUsernameFormat(profile.username)) || !profile?.termsAcceptedAt)
+  );
+
+  const greetingText = useMemo(() => {
+    const username = profile?.username;
+    if (!username) return '';
+    const hour = new Date(nowTick).getHours();
+    const part = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+    return `${part}, ${username}`;
+  }, [profile?.username, nowTick]);
+
   const currentAlertNote = validAlertQueueNotes[0] || null;
   const currentAlertNoteId = currentAlertNote?.id || null;
 
@@ -751,24 +769,34 @@ export default function App() {
               : '0 4px 18px rgba(45, 35, 25, 0.08)',
           }}
         >
-          {/* Official Cozy Notes logo, wordmark & 4 pastel dots */}
-          <div className="flex items-center gap-2 md:gap-2.5">
+          {/* Official Cozy Notes logo, wordmark, greeting & 4 pastel dots */}
+          <div className="flex items-center gap-2 md:gap-2.5 min-w-0">
             <img
               src="/WebIcon.png"
               alt="Cozy Notes logo"
               className="h-8 w-8 object-contain rounded-lg shrink-0 select-none"
               style={{ filter: currentMood === 'magical' ? 'drop-shadow(0 2px 6px rgba(0,0,0,0.4))' : 'drop-shadow(0 2px 4px rgba(0,0,0,0.14))' }}
             />
-            <div>
-              <h1
-                className="m-0 leading-none font-['Patrick_Hand'] font-bold text-[18px] md:text-[23px] truncate max-w-[100px] md:max-w-none tracking-wide transition-colors duration-300"
-                style={{
-                  color: 'var(--color-nav-text)',
-                  textShadow: currentMood === 'magical' ? '0 2px 8px rgba(0,0,0,0.35)' : 'none',
-                }}
-              >
-                Cozy Notes
-              </h1>
+            <div className="min-w-0">
+              <div className="flex items-baseline gap-2.5">
+                <h1
+                  className="m-0 leading-none font-['Patrick_Hand'] font-bold text-[18px] md:text-[23px] truncate max-w-[100px] md:max-w-none tracking-wide transition-colors duration-300"
+                  style={{
+                    color: 'var(--color-nav-text)',
+                    textShadow: currentMood === 'magical' ? '0 2px 8px rgba(0,0,0,0.35)' : 'none',
+                  }}
+                >
+                  Cozy Notes
+                </h1>
+                {greetingText && (
+                  <span
+                    className="hidden lg:inline text-xs font-semibold font-['Nunito'] truncate max-w-[200px]"
+                    style={{ color: 'var(--color-nav-muted)' }}
+                  >
+                    {greetingText}
+                  </span>
+                )}
+              </div>
               <div className="hidden md:flex gap-1.5 mt-1">
                 {moodState.history.slice(-4).map((m, i, arr) => (
                   <div
@@ -1182,6 +1210,32 @@ export default function App() {
                       </button>
                     </div>
 
+                    {/* Compact greeting for mobile/tablet inside ... menu */}
+                    {greetingText && (
+                      <div
+                        className="lg:hidden px-3 py-1.5 text-xs font-bold font-['Nunito'] truncate mb-1"
+                        style={{
+                          color: 'var(--color-nav-text)',
+                          borderBottom: '1px solid var(--color-pill-border)',
+                        }}
+                      >
+                        {greetingText}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowOverflowMenu(false);
+                        setShowProfileModal(true);
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left text-xs font-semibold font-['Nunito'] cursor-pointer border-0 bg-transparent transition-colors touch-manipulation"
+                      style={{ color: 'var(--color-nav-text)' }}
+                    >
+                      <User size={13} />
+                      Profile
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => {
@@ -1376,7 +1430,29 @@ export default function App() {
         onClose={() => setShowReportModal(false)}
         currentUser={currentUser}
         currentMood={currentMood}
+        username={profile?.username || ''}
       />
+
+      {showProfileModal && (
+        <ProfileModal
+          key={profile?.username || 'profile'}
+          isOpen={showProfileModal}
+          onClose={() => setShowProfileModal(false)}
+          user={currentUser}
+          profile={profile}
+          onProfileUpdated={refreshProfile}
+          onSendPasswordReset={sendPasswordReset}
+        />
+      )}
+
+      {needsProfileCompletion && (
+        <ProfileCompletionModal
+          user={currentUser}
+          profile={profile}
+          onComplete={refreshProfile}
+          onSignOut={logout}
+        />
+      )}
 
       <ImageLightbox
         isOpen={lightboxState.isOpen}

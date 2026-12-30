@@ -9,7 +9,7 @@ const MIN_MESSAGE_LEN = 10;
 const MAX_MESSAGE_LEN = 2000;
 const MAX_TITLE_LEN = 120;
 
-export default function ReportModal({ isOpen, onClose, currentUser, currentMood }) {
+export default function ReportModal({ isOpen, onClose, currentUser, currentMood, username = '' }) {
   const defaultEmail = currentUser?.email || '';
 
   const [type, setType] = useState('feedback');
@@ -147,6 +147,7 @@ export default function ReportModal({ isOpen, onClose, currentUser, currentMood 
       title: trimmedTitle,
       message: trimmedMessage,
       replyEmail: trimmedEmail,
+      username: typeof username === 'string' ? username.trim() : '',
       honeypot,
     };
 
